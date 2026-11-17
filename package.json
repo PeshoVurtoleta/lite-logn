@@ -38,7 +38,11 @@
     "bench:report": "node benchmark/Bench.mjs && node benchmark/Report.mjs",
     "demo": "node --expose-gc --test demo/Demo.test.mjs",
     "demo:serve": "node demo/serve.mjs",
-    "verify": "npm test && npm run test:types && npm run torture && npm run witness && npm run test:perf && npm run test:perf:harness && npm run test:perf:kinds && npm run test:perf:noinline"
+    "verify": "npm test && npm run test:types && npm run torture && npm run witness && npm run test:perf && npm run test:perf:harness && npm run test:perf:kinds && npm run test:perf:noinline",
+    "v8:bytecode": "node test/tools/v8-bytecode.mjs",
+    "v8:inline-diff": "node test/tools/v8-diff.mjs inline",
+    "v8:deopt-diff": "node test/tools/v8-diff.mjs deopt",
+    "v8:alloc-diff": "node test/tools/v8-diff.mjs alloc"
   },
   "keywords": [
     "binary-heap",
@@ -153,6 +157,7 @@
     "@zakkster/lite-gc-profiler": "^1.16.0",
     "@zakkster/lite-leak": "^1.10.0",
     "@zakkster/lite-perf-gate": "^1.4.2",
+    "@zakkster/lite-utils": "1.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },

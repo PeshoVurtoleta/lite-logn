@@ -4,6 +4,31 @@ All notable changes to `@zakkster/lite-logn` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Testing
+
+- `@zakkster/lite-utils` 1.0.0 is a devDependency, pinned exactly (`dependencies` stays empty).
+  `test/tools/lite-utils.mjs` resolves its scripts only from `node_modules/@zakkster/lite-utils` and
+  checks the version. No module change.
+- New `test/LiteUtils.test.mjs` (15 tests, in `npm test`):
+  - the resolver's version pin and fail-closed rows;
+  - sha256 pins of the four scripts used, plus a teeth row;
+  - `bytecode-budget --self-test`;
+  - the gate `bytecode-budget --max _lcgNext=27,_arcHash=77,alloc=50,free=37 --node-version
+    v26.8.2` (lengths measured on node v26.8.2, one match per name);
+  - one row per function at its length minus 1, which must fail;
+  - a revert row: the gate must fail on the 1.5.1 build, staged from `git show 9eb484c:LogN.js`, where
+    `_lcgNext` is 36 bytes. It is skipped, with a reason, only when that commit is absent (a shallow
+    clone, or a copy with no git history);
+  - an exported `LOGN_LIB` cannot change which build the gate measures.
+- `npm test` now runs 784 tests (770 - 1 + 15).
+- The gate rows skip on any node other than v26.8.2, on Windows, and when bash is missing.
+- `test/LcgParity.test.mjs` keeps its 4 parity tests; its raw `--print-bytecode` gate moved into the
+  gate above.
+- New report-only scripts `npm run v8:bytecode`, `v8:inline-diff`, `v8:deopt-diff`, `v8:alloc-diff`
+  (`test/tools/v8-diff.mjs`; `v8:bytecode` runs `test/tools/v8-bytecode.mjs`). They are not in `verify`; run them under the host quiet lock.
+
 ## [1.5.2] - 2026-11-07
 
 ### Changed

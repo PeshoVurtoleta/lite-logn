@@ -6,7 +6,7 @@ names the commit, sha8, ADR or file it rests on; nothing here comes from memory.
 re-litigated without a new mechanism that clears every gate the original decision cleared.*
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
-D #41-#47, E #48-#51, F #52-#59). #60 (end of D) was added after the first pass. A new entry takes the next free number (#61 on) and is placed at
+D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) were added after the first pass. A new entry takes the next free number (#62 on) and is placed at
 the end of its section; existing numbers never move. Sources: `decisions/NNNN-*.md` = the 22 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -372,6 +372,8 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     independent reference LCG (7 seeds x 1e5 steps), EulerTourTree priorities (4096 vertices), a
     must-fail control, and a bytecode-length gate (<= 27) that fails on the 1.5.1 build at 36. The
     gate skips on any node but v26.8.2.
+    Superseded 2026-11-17 by #61: LcgParity keeps the 4 parity tests; the bytecode gate moved to
+    `test/LiteUtils.test.mjs`.
     *Source: CHANGELOG [Unreleased]; a4a0d33.*
 
 44. **Fuzz against an oracle that shares nothing with the code.**
@@ -406,6 +408,23 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: a4a0d33; review r1 -> r2 diff `.handoff/overlay/smi-lcg-r1/head` vs
     `.handoff/overlay/smi-lcg-r2/head` (test/LcgParity.test.mjs).*
 
+61. **A tool gate inherits its host: pin the tool, pin the build, and never let the env pick either.**
+    lite-utils 1.0.0 became an exact-pinned devDependency (`"1.0.0"`, `dependencies` stays empty;
+    lite-ring-buffer's model), resolved only from `<root>/node_modules/@zakkster/lite-utils` with an
+    exact version check and sha256 pins of the four scripts used. `test/LiteUtils.test.mjs` runs the
+    one gate, `bytecode-budget --max _lcgNext=27,_arcHash=77,alloc=50,free=37 --node-version v26.8.2`,
+    with a measured-minus-1 teeth row per function and a revert row on the 1.5.1 build; the
+    inline / deopt / alloc diffs are `npm run v8:*` reports, not in `verify`; ic-diff is not wired
+    (no claim here is about IC state). The first review caught four ways the gate failed open: the
+    revert row read its build from gitignored `.handoff/` (red in a clean checkout; now staged from
+    `git show 9eb484c:LogN.js` with a full sha256, skipped with a reason only when that commit is
+    absent); an inherited `LOGN_LIB` chose the build the gate measured; a lost "1 match" assertion
+    let the name match drift; and any probe failure (a timeout under load) read as "no bash" and
+    skipped every spawning row. Rulings 2026-11-17: revert row "git show + skip if absent"; this
+    entry supersedes #43's gate line, #50 and #57.
+    *Source: test/LiteUtils.test.mjs, test/tools/lite-utils.mjs; review overlay
+    `.handoff/overlay/lu-r1`; LiteRingBuffer LEDGER C15.*
+
 ---
 
 ## E. Process lessons
@@ -426,6 +445,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     lite-utils scripts (`bytecode-budget.sh`, `inlining-budget-diff.sh`) are run from `../LiteUtils`,
     not vendored, until its 1.0.0 (maintainer ruling Q-S2, 2026-11-05); vendor them after. The
     LcgParity bytecode gate is a raw `node --print-bytecode` spawn for the same reason (see #57).
+    Superseded 2026-11-17 by #61: lite-utils 1.0.0 shipped; it is an exact-pinned devDependency.
     *Source: .handoff/NEXT.md (Q-S2, Q-S3, FILLERS); .handoff/research/smi/FINDINGS.md.*
 
 51. **The suite git guard is a fact of the workflow.**
@@ -466,6 +486,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 57. **The LcgParity bytecode gate pins node v26.8.2 only (Q-S3 open).**
     It skips on any other node and needs a re-pin when the host node moves; Q-S2 said nothing is
     gated in lite-logn, so the maintainer decides keep or drop (the parity tests stay either way).
+    Superseded 2026-11-17 by #61: kept, as a lite-utils `bytecode-budget --max` gate (still v26.8.2).
     *Source: .handoff/NEXT.md (Q-S3).*
 
 58. **ROADMAP 11 (cache-conscious track) is gated on lite-signal 1.6.0.**
