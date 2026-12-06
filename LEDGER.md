@@ -7,8 +7,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
-C), #64 (end of B) were added after the first pass. A new entry takes the next free number (#66
-on) and is placed at the end of its section; existing numbers never move. Sources:
+C), #64 (end of B), #66 (end of A) were added after the first pass. A new entry takes the next
+free number (#67 on) and is placed at the end of its section; existing numbers never move. Sources:
 `decisions/NNNN-*.md` = the 22 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -162,6 +162,43 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     4e6), HAMTs for speed, filters in front of in-memory indexes, 8-ary and wider heaps. Speed
     numbers there are REPORTED from another host (260 MB L3) and enter no README / GUIDE / llms.txt.
     *Source: RESEARCH section 14.8; ROADMAP section 11.*
+
+66. **No arity flag inside BinaryHeap, no 4-ary subclass of it, no 4-ary MinMaxHeap; and a
+    prototype projection is not a measurement of the tuned code.**
+    C3 research, 2026-12-06: private copies of 5df09a8 / 06f7b835, node v26.8.2, Apple M4 Pro, one
+    `quiet-lock run --strict` A/B (host QUIET at the start; 3 processes, K = 7 interleaved rounds, 5
+    at 1e7; paired median vs the frozen build; A/A twin SAME 27 of 27, must-fail slow control SLOWER
+    27 of 27; min kind, inlined lane only). STATISTICAL tier, local, one run.
+    Refused: (a) an `arity` flag in BinaryHeap with the kernel chosen once per op -- the default
+    path read SLOWER in 4 of 25 cells (pop@1e3 1.106, hold@1e3 1.032, hold@1e4 1.034, chg@1e5 1.330;
+    timed with 4-ary heaps of the same class live), push / pop / changeKey / remove grew 185 / 84 /
+    221 / 201 -> 215 / 105 / 321 / 279 B of bytecode, and every BinaryHeap-only bundle grew 296 B gz.
+    (b) `extends BinaryHeap` overriding the sifts, changeKey, remove and build -- default path SAME
+    in 25 of 25 timed cells, but the inherited push / pop / peek / topKey sites leave monomorphic
+    when both classes are live (18 polymorphic IC rows), which the pre-registered rule refuses; the
+    non-inlined lane was not timed.
+    (c) a 4-ary MinMaxHeap -- no `_pos` map (#11), so no random write is saved per level, and the
+    trickle-down would inspect 20 candidates per two levels instead of 6; argued, not measured
+    (ruling "Out of C3").
+    Kept (rulings "Proceed, re-scoped", "C: standalone class", "QuadHeap class", "Witness row +
+    REPORTED speed", and "Preset of BinaryHeap" for the count only: the family stays twenty
+    members): a standalone `QuadHeap` beside an untouched BinaryHeap, ruled for 1.6.0 and not
+    shipped at 5df09a8. Figures from the prototype build vC / 2e147d55: BinaryHeap bytecode
+    identical, default path SAME 25 of 25, +3,228 B gzip whole-file.
+    Measurement lesson: RESEARCH 14.3 projected "~1.2-1.35x at >= 1e6, with a small-n regression"
+    from unoptimised prototypes on another host. On the tuned indexed heap the 4-ary sift was FASTER
+    in 23 of 25 warm cells and SLOWER in none: push 24-35% (bimodal push@1e4 excluded),
+    random-direction changeKey 28-44%, churn
+    3-28%, pop 6-11%, hold 4-6% up to 1e6 and SAME at 1e7, cold cache SAME. The pre-registered bar
+    (>= 10% on pop / hold / churn at n >= 1e6) was missed by the letter (best 9.7%); the maintainer
+    re-scoped the claim post hoc onto push / changeKey / churn; only push and changeKey had no
+    pre-registered bar. Limits (law 8): one host, one run; process 2 ran n = 1e3..1e5 at load1
+    2.38-2.45, above baseline + 1 = 2.34; push@1e4 was bimodal; the hold and cold lanes carried an
+    equal 16 B/op `topKey()` box in every column (#20 class); no number here enters README /
+    llms.txt / CHANGELOG (README ratios come from the 1.6.0 cycle's own run).
+    *Source: .handoff/research/2026-12-06-c3-arity/ (INTAKE.md, PROPOSAL.md, PROGRESS.md,
+    out/ab-main-report.md, out/alloc.log, out/gz.md, v8/out/20261206T224141Z/SUMMARY.txt and
+    c-ic.vB.both.txt); RESEARCH 14.3; ROADMAP section 11 (C3), D-04.*
 
 ---
 
