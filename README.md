@@ -147,12 +147,12 @@ For amortized / randomized members the witness also prints the MAX single-op tim
 A repo-only, eight-dimension benchmark suite (`benchmark/`, ADOPTED field-for-field from `@zakkster/lite-o1`'s "Bench v2") surrounds the witness anchor. It is dev infra: NOT in the published tarball, imports NOTHING from the package but `LogN.js`, and spawns one child process per `(member x dimension)` cell for a clean GC/JIT state. **D1 is the O(log n) Witness itself** -- it DELEGATES to the shipped `test/witness.mjs` (the same frozen kernels, per-op sweeps, `R^2` floor and slope bands), so the headline dimension never re-implements the fit. Run it yourself:
 
 ```sh
-npm run bench            # 128 cells -> benchmark/results.json + summary tables
+npm run bench            # 160 cells -> benchmark/results.json + summary tables
 npm run bench:report     # the above, then benchmark/report.html (hand-rolled inline-SVG graphs)
 npm run bench:disclose   # random-access curve 2^14 -> 1e7 beyond the gated window (REPORTED, not gated)
 ```
 
-Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 heap-member rows (BinaryHeap, MinMaxHeap, BinomialHeap, PairingHeap, FibonacciHeap) were measured before the 1.5.3 benchmark-LCG fix (C6) and will be refreshed by the next `npm run bench` run; no numbers change here. Every applicable cell is a positive number; every inapplicable cell is the string `n/a` (never a numeric 0).
+Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 summaries were re-checked on a post-C6 `npm run bench:report` run (2026-12-06, Node v26.8.2, one run, host quiet at start) and hold for all twenty members, the five heaps included; the D1 table is the witness gate's median-of-N fits, not that run; the D5 table is from that run. Every inapplicable cell is the string `n/a` (never a numeric 0); a 0 that appears is a measurement, not a placeholder (D6's `0 B/op` -- a best-pass net heap delta under 1 B/op -- and its major-GC count).
 
 ### D1 -- the O(log n) Witness fit (per gated op-row)
 
@@ -219,7 +219,7 @@ Left out, and why:
 - `MergeSortTree`: (H + 1) x n `Float64` is ~2 GB at `n = 1e7`.
 - `LinkCutTree`, `EulerTourTree`: dynamic-topology members, not a random-index read workload; EulerTourTree alone is ~200 B per vertex.
 
-Provenance: 2026-12-06, Apple M4 Pro (arm64), 12 cpus, Node v26.8.2; K = 9 batches x B = 2^18 ops per cell after a 2^18-op warm-up, memory cap 512 MiB; each published cell is the median of 3 process runs, each launched through `quiet-lock run --strict` (checked QUIET at the START only): r1 load1 1.94 -> 1.48, r2 1.48 -> 2.97, r3 1.91 -> 2.44 (r2 and r3 both ended above the QUIET line, baseline 1.34 + 1 = 2.34); baseline 1.34. The cells are raw medians: the floor (LCG draw + sink, no op under test), 4.74 ns/op (median of 3), is NOT subtracted. Cross-run spread per cell, (max - min) / median across the 3 runs, is up to 88.7% (`Scapegoat.get`, n = 1e7); the median of 3 absorbs one outlier run, but cells above 25% are loud: `SkipList.get` 1e6 (57.4%), `SkipList.set` 1e6 (52.6%) and 3e6 (37.7%), `Treap.get` 1e6 (44.7%) and 3e6 (48.4%), `Scapegoat.get` 1e7 (88.7%). No cell saw a GC event in its timed batches. The heap rows of D2 / D6 / D7 / D8 above are still pre-C6; this table does not touch them.
+Provenance: 2026-12-06, Apple M4 Pro (arm64), 12 cpus, Node v26.8.2; K = 9 batches x B = 2^18 ops per cell after a 2^18-op warm-up, memory cap 512 MiB; each published cell is the median of 3 process runs, each launched through `quiet-lock run --strict` (checked QUIET at the START only): r1 load1 1.94 -> 1.48, r2 1.48 -> 2.97, r3 1.91 -> 2.44 (r2 and r3 both ended above the QUIET line, baseline 1.34 + 1 = 2.34); baseline 1.34. The cells are raw medians: the floor (LCG draw + sink, no op under test), 4.74 ns/op (median of 3), is NOT subtracted. Cross-run spread per cell, (max - min) / median across the 3 runs, is up to 88.7% (`Scapegoat.get`, n = 1e7); the median of 3 absorbs one outlier run, but cells above 25% are loud: `SkipList.get` 1e6 (57.4%), `SkipList.set` 1e6 (52.6%) and 3e6 (37.7%), `Treap.get` 1e6 (44.7%) and 3e6 (48.4%), `Scapegoat.get` 1e7 (88.7%). No cell saw a GC event in its timed batches.
 
 ### D3 -- memory (bytes / live vs a theoretical floor)
 
@@ -250,30 +250,30 @@ The overhead-x load-factor curve RISES as load falls for the heap + pointer-node
 
 ### D5 -- bundle size + tree-shaking (esbuild min + gzip)
 
-A single-member import must be `< 40%` of the all-member import. All twenty clear it comfortably against the full twenty-member bundle (`23,948 B` gzip): the heaviest lone members (EulerTourTree at `0.134`, FibonacciHeap at `0.122`) stay well under the floor, the lightest (MergeSortTree) is `0.046`, and every single-member import is far below `0.40`. Every single-member import drops the vast majority of the code.
+A single-member import must be `< 40%` of the all-member import. All twenty clear it comfortably against the full twenty-member bundle (`23,960 B` gzip): the heaviest lone members (EulerTourTree at `0.134`, FibonacciHeap at `0.121`) stay well under the floor, the lightest (MergeSortTree) is `0.046`, and every single-member import is far below `0.40`. Every single-member import drops the vast majority of the code.
 
 | member | single gz (B) | all gz (B) | ratio | `< 40%`? |
 | --- | --- | --- | --- | --- |
-| BinaryHeap | 1,580 | 23,948 | 0.066 | yes |
-| Fenwick | 1,565 | 23,948 | 0.065 | yes |
-| SegmentTree | 1,491 | 23,948 | 0.062 | yes |
-| SkipList | 1,574 | 23,948 | 0.066 | yes |
-| Treap | 2,149 | 23,948 | 0.090 | yes |
-| Scapegoat | 1,939 | 23,948 | 0.081 | yes |
-| MinMaxHeap | 1,378 | 23,948 | 0.058 | yes |
-| SplayTree | 1,481 | 23,948 | 0.062 | yes |
-| BinomialHeap | 1,979 | 23,948 | 0.083 | yes |
-| PairingHeap | 2,486 | 23,948 | 0.104 | yes |
-| FibonacciHeap | 2,910 | 23,948 | 0.122 | yes |
-| Fenwick2D | 1,659 | 23,948 | 0.069 | yes |
-| SegmentTree2D | 1,898 | 23,948 | 0.079 | yes |
-| SortedArray | 1,293 | 23,948 | 0.054 | yes |
-| PersistentSegTree | 1,944 | 23,948 | 0.081 | yes |
-| MergeSortTree | 1,101 | 23,948 | 0.046 | yes |
-| WaveletTree | 2,732 | 23,948 | 0.114 | yes |
-| CartesianTree | 1,177 | 23,948 | 0.049 | yes |
-| LinkCutTree | 1,631 | 23,948 | 0.068 | yes |
-| EulerTourTree | 3,209 | 23,948 | 0.134 | yes |
+| BinaryHeap | 1,580 | 23,960 | 0.066 | yes |
+| Fenwick | 1,565 | 23,960 | 0.065 | yes |
+| SegmentTree | 1,491 | 23,960 | 0.062 | yes |
+| SkipList | 1,586 | 23,960 | 0.066 | yes |
+| Treap | 2,159 | 23,960 | 0.090 | yes |
+| Scapegoat | 1,939 | 23,960 | 0.081 | yes |
+| MinMaxHeap | 1,378 | 23,960 | 0.058 | yes |
+| SplayTree | 1,481 | 23,960 | 0.062 | yes |
+| BinomialHeap | 1,979 | 23,960 | 0.083 | yes |
+| PairingHeap | 2,486 | 23,960 | 0.104 | yes |
+| FibonacciHeap | 2,910 | 23,960 | 0.121 | yes |
+| Fenwick2D | 1,659 | 23,960 | 0.069 | yes |
+| SegmentTree2D | 1,898 | 23,960 | 0.079 | yes |
+| SortedArray | 1,293 | 23,960 | 0.054 | yes |
+| PersistentSegTree | 1,944 | 23,960 | 0.081 | yes |
+| MergeSortTree | 1,101 | 23,960 | 0.046 | yes |
+| WaveletTree | 2,732 | 23,960 | 0.114 | yes |
+| CartesianTree | 1,177 | 23,960 | 0.049 | yes |
+| LinkCutTree | 1,631 | 23,960 | 0.068 | yes |
+| EulerTourTree | 3,221 | 23,960 | 0.134 | yes |
 
 ### D6 -- GC pressure (the 0 B/op gate as a curve, per op-row)
 
@@ -281,8 +281,8 @@ All twenty-five gated op-rows report **0 B/op** across the `n = 1e3..1e6` sweep,
 
 ### The other dimensions
 
-- **D2 amortized cost** -- cumulative ns/op stays bounded over a `~1M`-op mixed trace (drift `< 1.0` here: the trace speeds up as the JIT warms, never degrades).
-- **D4 cache (PROXY, labelled)** -- dense `forEach` iteration vs random single-element lookup; the random/dense gap is `~1.9x` (SegmentTree) to `~2.9x` (SkipList). No native perf counters.
+- **D2 amortized cost** -- cumulative ns/op stays bounded over a `~1M`-op mixed trace (drift `< 1.0` here: every member ends the trace below its starting cost/op).
+- **D4 cache (PROXY, labelled)** -- dense `forEach` iteration vs random single-element lookup; the random/dense gap is `~1.2x` (Fenwick2D) to `~2.9x` (Treap), and `~10x` for SplayTree. No native perf counters.
 - **D7 scalability** -- numeric substrates: string + object keys read `n/a` on all twenty. Load factors `0.3/0.5/0.7/0.9`; insertion order (sorted / random / adversarial-reverse) applies to the comparison-ordered BinaryHeap + SkipList + Treap + Scapegoat + MinMaxHeap + SplayTree + BinomialHeap + PairingHeap + FibonacciHeap, and reads `n/a` for the index-addressed Fenwick + SegmentTree + Fenwick2D + SegmentTree2D + PersistentSegTree + MergeSortTree + WaveletTree + CartesianTree + LinkCutTree + EulerTourTree (vertex-id-addressed) and for the shift-insert SortedArray.
 - **D8 workloads** -- churn (all twenty members) + an ordered scan (`successor` + `rangeIter`, on the ordered maps SkipList + Treap + Scapegoat + SplayTree + SortedArray; `n/a` elsewhere -- the heaps BinaryHeap / MinMaxHeap / BinomialHeap / PairingHeap / FibonacciHeap are priority queues, and Fenwick / SegmentTree / Fenwick2D / SegmentTree2D / PersistentSegTree / MergeSortTree / WaveletTree / CartesianTree / LinkCutTree / EulerTourTree are index-addressed / positional -- not ordered maps).
 
@@ -298,7 +298,7 @@ All twenty-five gated op-rows report **0 B/op** across the `n = 1e3..1e6` sweep,
 
 | Export | Type | Value | Meaning |
 | --- | --- | --- | --- |
-| `VERSION` | `string` | `'1.5.3'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
+| `VERSION` | `string` | `'1.5.4'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
 
 ### BinaryHeap
 

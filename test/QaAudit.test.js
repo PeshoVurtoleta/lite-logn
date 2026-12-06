@@ -33,8 +33,8 @@ test('VERSION trinity: LogN.js const, package.json, and llms.txt agree byte-for-
     assert.equal(m[1], VERSION, 'llms.txt Version header !== LogN.js VERSION const');
 });
 
-test('VERSION is exactly 1.5.3 at the 1.5.3 release', () => {
-    assert.equal(VERSION, '1.5.3');
+test('VERSION is exactly 1.5.4 at the 1.5.4 release', () => {
+    assert.equal(VERSION, '1.5.4');
 });
 
 // --- frozen export surface: VERSION + the shipped members (20 members) --------

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseFlags } from './perf/Flags.mjs';
 
 const MOD_PATH = fileURLToPath(new URL('../benchmark/Disclosure.mjs', import.meta.url));
 const MOD_URL = pathToFileURL(MOD_PATH).href;
@@ -112,13 +113,23 @@ function runChild(flags, script) {
     return JSON.parse(lines[lines.length - 1]);
 }
 
+// A3's child compiles on the main thread, and the test asserts that from the child's own execArgv
+// (a node that rejects the flag fails the child: fail closed). Why: V8 swaps the kernel's tier inside
+// the timed window and compiles the replacement on a background thread; a late compile lets
+// lower-tier code allocate past the 1 MiB semi-space, so the scavenge count depended on thread
+// scheduling. Compiling on the main thread removes that. LEDGER #65
+const A3_FLAGS = ['--expose-gc', '--max-semi-space-size=1', '--no-concurrent-recompilation'];
+
 test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', () => {
     const script = `
         const { runDisclosure } = await import(${JSON.stringify(MOD_URL)});
         const res = await runDisclosure({ sizes: [1024, 4096], batches: 3, iters: 65536, warm: 262144, allocControl: true });
-        console.log(JSON.stringify(res.rows.map((r) => ({ row: r.row, cells: r.cells.map((c) => ({ n: c.n, skipped: c.skipped, scavenges: c.scavenges, majors: c.majors })) }))));
+        console.log(JSON.stringify({ execArgv: res.meta.execArgv, rows: res.rows.map((r) => ({ row: r.row, cells: r.cells.map((c) => ({ n: c.n, skipped: c.skipped, scavenges: c.scavenges, majors: c.majors })) })) }));
     `;
-    const rows = runChild(['--expose-gc', '--max-semi-space-size=1'], script);
+    const { execArgv, rows } = runChild(A3_FLAGS, script);
+    const childFlags = parseFlags(execArgv);
+    assert.equal(childFlags.get('concurrent-recompilation'), false, 'A3 child flag concurrent-recompilation=' + childFlags.get('concurrent-recompilation') + ' (need false)');
+    assert.equal(childFlags.get('max-semi-space-size'), '1', 'A3 child flag max-semi-space-size=' + childFlags.get('max-semi-space-size') + ' (need 1)');
     assert.equal(rows.length, 9);
     for (let i = 0; i < 8; i++) {
         assert.equal(rows[i].row, ROW_ORDER[i]);

@@ -108,7 +108,9 @@ above. It gates nothing and is not in `verify`.
   a cell with any is flagged and left out of the published table. The check runs at the published
   warm-up of 2^18: with a shorter warm-up (512 or 4096 ops) scavenges occurred, consistent with
   not-yet-optimized code boxing the index arithmetic (no probe isolated it), so a short-warm gate
-  flaked (LEDGER #63).
+  flaked (LEDGER #63). The warm-up alone does not bound it (tier-up finishes in wall-clock time on
+  a background thread), so the test's A3 child compiles on the main thread, while the bench itself
+  keeps the default and relies on the per-cell flag (LEDGER #65).
 - Fail closed: a cell whose estimated bytes exceed the cap (512 MiB) is skipped before allocating
   and prints `cap`, never a number; a measured footprint that is not finite, or exceeds 1.1 x the
   estimate, throws.

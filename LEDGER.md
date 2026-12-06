@@ -6,8 +6,10 @@ names the commit, sha8, ADR or file it rests on; nothing here comes from memory.
 re-litigated without a new mechanism that clears every gate the original decision cleared.*
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
-D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 (end of C), #64 (end of B) were added after the first pass. A new entry takes the next free number (#65 on) and is placed at
-the end of its section; existing numbers never move. Sources: `decisions/NNNN-*.md` = the 22 ADRs;
+D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
+C), #64 (end of B) were added after the first pass. A new entry takes the next free number (#66
+on) and is placed at the end of its section; existing numbers never move. Sources:
+`decisions/NNNN-*.md` = the 22 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
 maintainer's main checkout only. Commit ids are from `git log --oneline` on master: 1.4.0 = c25188b,
@@ -286,7 +288,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Same family as law 3 (a `| 0` or `>` guard fails OPEN; a finite input must not fold to a
     sticky NaN).
     *Source: benchmark/Disclosure.mjs (cell builder); test/Disclosure.test.mjs;
-    CHANGELOG [Unreleased].*
+    CHANGELOG [1.5.4].*
 
 ---
 
@@ -364,12 +366,27 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     not repeat within 4e6 steps. `test/BenchLcg.test.mjs` (3 tests) gates the step text at exactly 5
     sites, a no-repeat-in-2^20 property, and a must-fail control on the old step. No D1 / witness number
     came from the old stream (D1 rows come from `test/witness.mjs`); README's D2 / D6 / D7 / D8
-    summaries are from a pre-fix `npm run bench` run whose heap kernels used it. `npm run bench:report` re-run: PENDING (host not quiet).
+    summaries are from a pre-fix `npm run bench` run whose heap kernels used it.
+    `npm run bench:report` re-run: PENDING at the time (host not quiet); done in s4, below.
     *Source: test/BenchLcg.test.mjs; CHANGELOG [1.5.3].*
 
     2026-12-06 (s3): the `npm run bench:report` re-run stays PENDING: all three attempts this burst
     (08:00, 08:09, 08:18 UTC) were refused NOISY by `quiet-lock run --strict` (exit 76), so the heap
     rows are still pre-C6.
+
+    2026-12-06 (s4): the re-run is done. `npm run bench:report` under `quiet-lock run --strict`, rc
+    0, 15:19:19 -> 15:32:22 UTC, Apple M4 Pro (arm64), 12 cpus, node v26.8.2, seed 0x9e3779b1, 160
+    cells, one run. Host QUIET at start (load1 1.57 vs baseline 1.34; load1 1.13 at the end), no
+    other busy node process before or after. Result: README's D2 / D6 / D7 / D8 statements hold,
+    heap rows included (D2 drift < 1.0 for all 20 members, max LinkCutTree 0.983; D6 zeroAlloc true
+    and max major GC 0 for all 20; D7 string and object keys n/a on all 20; D8 heap churn numeric,
+    heap ordered scan n/a). No D2 / D6 / D7 / D8 number changed; D4's gap range is restated from
+    this run (1.15x Fenwick2D to 2.95x Treap, SplayTree 10.3x); README's pre-C6 caveat is removed
+    and its `npm run bench` cell count reads 160 (was 128). REPORTED tier, one run. Also on
+    2026-12-06: the README D5 table was restated from that same run (all-member gzip 23,960 B, was
+    23,948) and the Benchmarks intro's `n/a` sentence now says a 0 is a measurement, not a
+    placeholder.
+    *Source: .handoff/evidence/s4-bench/; README Benchmarks; CHANGELOG [1.5.4].*
 
     2026-12-06: the disclosure landed (ROADMAP C4). `benchmark/Disclosure.mjs` (`npm run
     bench:disclose`, repo-only, not in `verify`) times 8 random-access op-rows from 2^14 to 1e7 with
@@ -378,7 +395,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     (disclosed, not gated)"; `test/Disclosure.test.mjs` (6 tests, in `npm test`) pins shape,
     controls, GC budget and retention.
     *Source: benchmark/Disclosure.mjs; test/Disclosure.test.mjs; README;
-    CHANGELOG [Unreleased].*
+    CHANGELOG [1.5.4].*
 
 63. **A zero-GC gate with a short JIT warm-up flakes: gate at the published warm-up.**
     The disclosure's GC check (scavenges counted inside the timed batches) was tried at short
@@ -388,8 +405,46 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     is clean after 2^18 warm ops fails early and intermittently. The fix is to gate at the
     published warm-up (2^18), where the published numbers are taken, not to loosen the budget or
     retry; the must-fail control (one `Float64Array(16)` per op) still scavenges.
+    Superseded in part 2026-12-06 by #65: the published warm-up is necessary, not sufficient.
     *Source: benchmark/Disclosure.mjs (DEFAULT_WARM); test/Disclosure.test.mjs (A3);
-    CHANGELOG [Unreleased].*
+    CHANGELOG [1.5.4].*
+
+65. **A zero-GC count gate whose warm-up is counted in ops still depends on when the background
+    compile lands.**
+    The 1.5.4 release verify went red once on unchanged code (`npm test` 796 / 797; A3,
+    SkipList.get@4096 scavenges 1; 2026-12-06 09:13Z). Diagnosed on node v26.8.2, PRELIMINARY host
+    throughout (baseline 1.34; load1 2.5-2.9 at the start of the two uncontended baseline lanes;
+    the delay lanes and the uncontended main-thread lane started at load1 27-51, residual from the
+    burner lanes before them). Red-lane counts at A3's exact options (a logging probe; the real
+    test alone also 0 / 20): alone 0 / 20; 12 burners 0 / 30; the other 34 test files as
+    contention 0 / 30; 24 burners 3 / 30; 12 burners with `--allow-natives-syntax` 2 / 20;
+    `--concurrent-recompilation-delay=20` 9 / 10, `=200` 5 / 5, `=50` 0 / 10 (unexplained).
+    Signature, 5 of 5 natural failures (the 3 + 2 above): the second size of a row, timed batch
+    index 1, 1-2 minor scavenges, that batch slower than batch 0 of the same cell (1.3x to 10.5x).
+    Consistent with the kernel being re-tiered inside the timed window and its replacement
+    compiled on a background thread (not isolated to a V8 source line).
+    `--no-concurrent-recompilation` read 0 / 110 over those four contention levels, with the
+    allocation control at exactly 38 scavenges per cell in all 110.
+    Fix (test-only): A3's child runs with `--no-concurrent-recompilation` and the test asserts it
+    from the child's `execArgv` (a node that rejects the flag fails the child: fail closed).
+    Budget unchanged (0 scavenges, 0 majors on 16 real cells); the control is unchanged and still
+    red in the same child. Fix lanes (19:26-19:29Z, same node, PRELIMINARY host): alone 0 / 20; the
+    whole `test/Disclosure.test.mjs` 3 x 6 / 6; 24 burners 0 / 30; revert check with the delay=200
+    stressor: old test 10 / 10 red, new test 0 / 10; mutants (flag dropped,
+    `--concurrent-recompilation` appended, flag misspelt, `allocControl` dropped, control kernel
+    stops allocating) 3 / 3 red each.
+    Law: #63's "gate at the published warm-up" is necessary, not sufficient. Against law 7 this
+    flake was fixed by removing a scheduling input from the sample, floor unchanged -- neither a
+    retry nor a looser budget, and not "more work per sample" either.
+    Limit (law 8): A3's lane (main-thread compile) is not the lane `npm run bench:disclose`
+    publishes from (default concurrent compile). A late-compile scavenge in a published run is
+    caught by the bench's own per-cell counter (cell flagged, left out), not by A3.
+    Not measured: the full `npm test` glob with the old A3 inside it as a repro lane;
+    `--single-threaded`; a `gc()` between warm-up and t0; which deopt reason starts the tier swap;
+    node 18-24 (only v26.8.2 ran).
+    *Source: .handoff/evidence/s5-a3-diag/ (DIAG.md, pass1/ and pass2/ summary.txt, kept JSON);
+    .handoff/evidence/s5-a3-fix/run1/summary.txt; .handoff/evidence/u-rel154/ (the red verify
+    log); test/Disclosure.test.mjs (A3); CHANGELOG [1.5.4].*
 
 ---
 

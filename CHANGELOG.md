@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.4] - 2026-12-06
+
 ### Added
 
 - `benchmark/Disclosure.mjs` and `npm run bench:disclose` (ROADMAP C4): a published, ungated
@@ -20,6 +22,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New `test/Disclosure.test.mjs` (6 tests, in `npm test`): shape / controls / source, GC budget with
   an allocation must-fail control, retention with a keep-alive must-fail control.
 - `npm test` now runs 797 tests (791 + 6).
+
+### Testing
+
+- `test/Disclosure.test.mjs` A3 ("GC budget") runs its child with `--no-concurrent-recompilation`
+  and asserts that flag from the child's `execArgv`: the scavenge count depended on when V8's
+  background compile landed (red once in this release's verify; reproduced under CPU
+  oversubscription and with `--concurrent-recompilation-delay`). Budget and must-fail control
+  unchanged; test count unchanged (797). LEDGER #65.
+
+### Docs
+
+- README Benchmarks D2 / D6 / D7 / D8 re-checked on a post-C6 `npm run bench:report` run
+  (2026-12-06, Apple M4 Pro arm64, node v26.8.2, seed 0x9e3779b1, 160 cells, one run, host quiet at
+  start). Every statement holds, heap members included; no D2 / D6 / D7 / D8 number changed; the D4
+  gap range is restated from this run. REPORTED tier.
+- README D5 table restated from the same run (all-member gzip 23,960 B, was 23,948; SkipList
+  1,586, Treap 2,159, EulerTourTree 3,221 single sizes; FibonacciHeap ratio 0.121, was 0.122), and
+  the `n/a` sentence in the Benchmarks intro now says a 0 is a measurement, not a placeholder
+  (D6's 0 B/op and major-GC count). REPORTED tier.
+- The pre-C6 caveat on the heap-member rows is removed.
+- The `npm run bench` cell count reads 160 (was 128, the 16-member count from 0.16.0).
 
 ## [1.5.3] - 2026-12-06
 
@@ -1449,6 +1472,7 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.3...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.4...HEAD
+[1.5.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/PeshoVurtoleta/lite-logn/releases/tag/v1.5.2
