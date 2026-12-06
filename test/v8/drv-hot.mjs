@@ -1,4 +1,4 @@
-// drv-hot.mjs -- V8 diagnostics driver (lite-utils 1.0.0 tools; test/LiteUtils.test.mjs, test/tools/v8-diff.mjs).
+// drv-hot.mjs -- V8 diagnostics driver (lite-utils 1.4.1 tools; test/LiteUtils.test.mjs, test/tools/v8-diff.mjs).
 // Warms SkipList.set/get/delete, Treap.set/get/delete and EulerTourTree link/cut so TurboFan and
 // Maglev compile the _lcgNext callers (and the NodePool alloc/free behind them).
 //

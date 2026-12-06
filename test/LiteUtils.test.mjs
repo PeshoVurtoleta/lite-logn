@@ -1,16 +1,26 @@
 /**
- * @zakkster/lite-logn -- @zakkster/lite-utils 1.0.0 integration (exact devDependency).
+ * @zakkster/lite-logn -- @zakkster/lite-utils 1.4.1 integration (exact devDependency).
  *
- * (a) resolver: version pin + fail-closed; (b) sha256 pins of the four scripts this package uses
+ * (a) resolver: version pin + fail-closed; (b) sha256 pins of the six scripts this package uses
  * (+ a one-byte teeth row); (c) bytecode-budget --self-test; (d) THE GATE: bytecode-budget --max on
  * test/v8/drv-hot.mjs; (e) teeth: max = measured - 1 exits 1 (OVER) per function; (f) revert check:
- * the frozen 1.5.1 build (9eb484c, _lcgNext = 36 bytes) must exit 1.
+ * the frozen 1.5.1 build (9eb484c, _lcgNext = 36 bytes) must exit 1; (g) import-audit gate + control:
+ * import-audit.sh on the live LogN.js must end VERDICT CLEAN, and a copy with one global assignment
+ * appended must end VERDICT DIRTY (a `G` record naming it).
  *
  * Tier: DETERMINISTIC (bytecode length does not depend on tier-up timing). The maxima are a property
  * of ONE V8, so rows (d)-(f) are pinned to node v26.8.2 and skip with a reason elsewhere. Maxima were
  * MEASURED once in report mode (bytecode-budget --fn _lcgNext,_arcHash,alloc,free) on v26.8.2 and
- * equal the measured lengths. Only bytecode-budget --max is a gate; the diff tools are
- * REPORTED (npm run v8:*), never part of npm test.
+ * equal the measured lengths. Only bytecode-budget --max (d) and import-audit (g) are gates; the diff
+ * tools and code-size-diff are REPORTED (npm run v8:*), never part of npm test.
+ *
+ * Row (g) tier: DETERMINISTIC (import-audit's verdict is, per its llms.txt). The claim gated is
+ * `sideEffects: false` (package.json / llms.txt / README): importing LogN.js yields no G / H / E / L /
+ * M / P record, i.e. no change in import-audit's watched set (globals, watched prototypes and statics,
+ * env keys, process listeners, node:fs / node:url / node:async_hooks exports, V8 protectors, open
+ * handles; what it cannot see: lite-utils LEDGER #182). It runs on
+ * node majors 24, 26, 27 (the tool refuses others) and is NOT pinned to v26.8.2: the verdict is not a
+ * V8 byte count.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,9 +45,11 @@ const TIMEOUT = 180000;
 
 const PINS = {
     'bytecode-budget.sh': 'deeee04c9bfc46c7a0ec366c4e4ec4e64bbfd2a4baabf34191f58c10c4588288',
-    'inlining-budget-diff.sh': '7a5cf99b317495fa32594b5fc598a346fdbdbeac64e31554c20dfc10a89eb4a1',
-    'deopt-diff.sh': '95e12a28e55c3c353a3d8f9be5bb07c89a2ac4260e6e97311de7a2f39155400f',
-    'allocation-diff.sh': 'cfcaa43a450150374898694bb6df6aa243c2cc6ee7947e4276d9fb811b888423',
+    'inlining-budget-diff.sh': '085e4f6b589f52f9b574083695207a1931989554cd2f2c98310f1a31b004957a',
+    'deopt-diff.sh': 'fc66f071d1ce2ad5ba9a4e49d63b14392366fafdc60de9fecba6f908debf9772',
+    'allocation-diff.sh': '1f143332f0e79b0b524685c65c225365465d84d5a9ec6912dcae3e86989bd2d0',
+    'import-audit.sh': 'b52adee78c0eefe8937ea0248046e2abe9b1f0164f8c7e5797bde24ff9e28f25',
+    'code-size-diff.sh': '8539ac0fdf3de2e884a49bfd2015366106d5ab9d37f575fd9fdcd86e504cd5a8',
 };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
@@ -60,6 +72,13 @@ function gateSkip() {
     return false;
 }
 
+function auditSkip() {
+    const s = spawnSkip();
+    if (s) return s;
+    if (![24, 26, 27].includes(nodeMajor)) return 'import-audit measures node majors 24, 26, 27 only (this is ' + process.version + ')';
+    return false;
+}
+
 function script(name) {
     const s = liteUtilsScript(ROOT, name);
     assert.ok(s.ok, s.why);
@@ -78,12 +97,12 @@ function gate(maxes, driver, env) {
 const out = (r) => String(r.stdout) + String(r.stderr);
 
 // ---- (a) resolver ----------------------------------------------------------------------------
-test('resolver: pinned version is exactly 1.0.0 and the installed package matches', () => {
-    assert.equal(LITE_UTILS_VERSION, '1.0.0');
+test('resolver: pinned version is exactly 1.4.1 and the installed package matches', () => {
+    assert.equal(LITE_UTILS_VERSION, '1.4.1');
     const pj = JSON.parse(readFileSync(join(ROOT, 'node_modules', '@zakkster', 'lite-utils', 'package.json'), 'utf8'));
-    assert.equal(pj.version, '1.0.0');
+    assert.equal(pj.version, '1.4.1');
     const mine = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(mine.devDependencies['@zakkster/lite-utils'], '1.0.0', 'exact devDependency');
+    assert.equal(mine.devDependencies['@zakkster/lite-utils'], '1.4.1', 'exact devDependency');
     assert.equal(mine.dependencies, undefined, 'dependencies must stay absent');
     for (const f of Object.keys(PINS)) assert.equal(liteUtilsScript(ROOT, f).ok, true, f);
 });
@@ -97,22 +116,27 @@ test('resolver: fails closed (temp root without node_modules, bad root, unknown 
         assert.equal(liteUtilsScript('relative/root', 'bytecode-budget.sh').ok, false);
         assert.equal(liteUtilsScript(ROOT, 'no-such-tool.sh').ok, false);
         assert.equal(liteUtilsScript(ROOT, '../package.json').ok, false);
-        // wrong version in a staged package dir
+        // wrong version in a staged package dir: the previous pin (1.0.0, a stale install) and a patch
+        // neighbour (1.4.2, so a major.minor-only compare cannot pass) must each be refused
         const d = join(tmp, 'node_modules', '@zakkster', 'lite-utils');
         mkdirSync(d, { recursive: true });
-        writeFileSync(join(d, 'package.json'), JSON.stringify({ name: '@zakkster/lite-utils', version: '1.0.1' }));
         writeFileSync(join(d, 'bytecode-budget.sh'), '#!/bin/bash\n');
-        const w = liteUtilsScript(tmp, 'bytecode-budget.sh');
-        assert.equal(w.ok, false);
-        assert.match(w.why, /want exactly 1\.0\.0/);
+        for (const v of ['1.0.0', '1.4.2']) {
+            writeFileSync(join(d, 'package.json'), JSON.stringify({ name: '@zakkster/lite-utils', version: v }));
+            const w = liteUtilsScript(tmp, 'bytecode-budget.sh');
+            assert.equal(w.ok, false, v);
+            assert.equal(w.why, 'lite-utils version ' + v + ' at ' + d + ', want exactly 1.4.1');
+        }
     } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
 // ---- (b) sha256 pins -------------------------------------------------------------------------
-// Provenance: @zakkster/lite-utils 1.0.0 as installed by `npm i -D --save-exact`. The deopt-diff pin
-// equals LiteRingBuffer's independently recorded pin. Bump with the devDependency, never to pass.
+// Provenance: @zakkster/lite-utils 1.4.1 as installed by `npm i -D --save-exact @zakkster/lite-utils@1.4.1`
+// (2026-12-06); each pin also equals `git show v1.4.1:<file> | shasum -a 256` in ../LiteUtils (tag v1.4.1 =
+// c315b02), an independent source. bytecode-budget.sh is byte-identical to 1.0.0 (same pin), so the gate
+// maxima below were not re-measured. Bump with the devDependency, never to pass.
 for (const [name, want] of Object.entries(PINS)) {
-    test('sha256 pin: ' + name + ' (lite-utils 1.0.0)', () => {
+    test('sha256 pin: ' + name + ' (lite-utils 1.4.1)', () => {
         assert.equal(sha(readFileSync(script(name))), want);
     });
 }
@@ -201,4 +225,40 @@ test('env pin: an exported LOGN_LIB=<frozen build> does not change the GATE resu
         if (prev === undefined) delete process.env.LOGN_LIB; else process.env.LOGN_LIB = prev;
         rmSync(tmp, { recursive: true, force: true });
     }
+});
+
+// ---- (g) import-audit gate + must-fail control ------------------------------------------------
+// The module is an explicit absolute argument and the node is process.execPath: neither an env var
+// nor PATH picks the build or the node binary (bash itself is still found through PATH; LEDGER #61). A timeout / spawn error is a FAIL, never a skip.
+function audit(mod) {
+    return spawnSync('bash', [script('import-audit.sh'), '--node', process.execPath, '--timeout', '60', mod], {
+        encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL', cwd: ROOT,
+    });
+}
+const sha8 = (b) => sha(b).slice(0, 8);
+
+test('GATE: import-audit on the live LogN.js ends VERDICT CLEAN (sideEffects: false)', { skip: auditSkip() }, () => {
+    const mod = join(ROOT, 'LogN.js');
+    const r = audit(mod);
+    assert.equal(r.error, undefined, String(r.error));
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /^VERDICT CLEAN$/m);
+    // proves WHICH file was audited: the module line carries the absolute path and sha256/8 of its bytes
+    const m = out(r).match(/^module  (\S+)  sha256\/8 ([0-9a-f]{8})$/m);
+    assert.ok(m, 'no module line in: ' + out(r));
+    assert.equal(m[1], mod);
+    assert.equal(m[2], sha8(readFileSync(mod)));
+});
+
+test('control: import-audit on a copy of LogN.js with an appended global exits 1 VERDICT DIRTY (G record)', { skip: auditSkip() }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-audit-'));
+    try {
+        const f = join(tmp, 'LogN.js');
+        writeFileSync(f, Buffer.concat([readFileSync(join(ROOT, 'LogN.js')), Buffer.from('\nglobalThis.__lognImportAuditControl = 1;\n')]));
+        const r = audit(f);
+        assert.equal(r.error, undefined, String(r.error));
+        assert.equal(r.status, 1, out(r));
+        assert.match(out(r), /^VERDICT DIRTY$/m);
+        assert.match(out(r), /^  G added __lognImportAuditControl x\d+$/m);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

@@ -81,7 +81,7 @@ function kBinaryHeapPop(n) {
         // SINK is kept a 32-bit Smi (`| 0`): an unbounded `SINK += id` would grow past
         // the Smi range (2^31) and box a fresh HeapNumber PER OP -- transient garbage
         // that would masquerade as per-op allocation in D6. `| 0` keeps it alloc-free.
-        op: () => { const id = h.pop(); t = (t * 1103515245 + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+        op: () => { const id = h.pop(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
     };
 }
 
@@ -259,7 +259,7 @@ function kMinMaxHeapPopMin(n) {
     let t = 1;
     return {
         obj: h,
-        op: () => { const id = h.popMin(); t = (t * 1103515245 + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+        op: () => { const id = h.popMin(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
     };
 }
 
@@ -273,7 +273,7 @@ function kBinomialHeapPopMin(n) {
     let t = 1;
     return {
         obj: h,
-        op: () => { const id = h.popMin(); t = (t * 1103515245 + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+        op: () => { const id = h.popMin(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
     };
 }
 
@@ -287,7 +287,7 @@ function kPairingHeapPopMin(n) {
     let t = 1;
     return {
         obj: h,
-        op: () => { const id = h.popMin(); t = (t * 1103515245 + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+        op: () => { const id = h.popMin(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
     };
 }
 
@@ -301,7 +301,7 @@ function kFibonacciHeapPopMin(n) {
     let t = 1;
     return {
         obj: h,
-        op: () => { const id = h.popMin(); t = (t * 1103515245 + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+        op: () => { const id = h.popMin(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
     };
 }
 

@@ -2,7 +2,7 @@
 
 Version: 1.5.2
 License: MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
-Runtime dependencies: none. ESM only. ASCII-only source. sideEffects: false.
+Runtime dependencies: none. ESM only. ASCII-only source. sideEffects: false (gated by import-audit in test/LiteUtils.test.mjs on node 24 / 26 / 27).
 Node: >= 18.
 
 ## What it is
@@ -1026,8 +1026,8 @@ ships.
 ## Design bounds
 
 - Zero runtime deps; node:test only; ASCII-only source.
-- Single PascalCase main file LogN.js; sideEffects: false; tree-shakeable named
-  exports, no barrel.
+- Single PascalCase main file LogN.js; sideEffects: false (gated by import-audit in
+  test/LiteUtils.test.mjs on node 24 / 26 / 27); tree-shakeable named exports, no barrel.
 - Fixed, preallocated capacity (node / element count, not bytes). Fail closed on
   every unverified state; `null` is not zero.
 - typeof-guard FIRST, before any coercion, at the door of every mutating op.

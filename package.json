@@ -42,7 +42,8 @@
     "v8:bytecode": "node test/tools/v8-bytecode.mjs",
     "v8:inline-diff": "node test/tools/v8-diff.mjs inline",
     "v8:deopt-diff": "node test/tools/v8-diff.mjs deopt",
-    "v8:alloc-diff": "node test/tools/v8-diff.mjs alloc"
+    "v8:alloc-diff": "node test/tools/v8-diff.mjs alloc",
+    "v8:code-size-diff": "node test/tools/v8-diff.mjs size"
   },
   "keywords": [
     "binary-heap",
@@ -157,7 +158,7 @@
     "@zakkster/lite-gc-profiler": "^1.16.0",
     "@zakkster/lite-leak": "^1.10.0",
     "@zakkster/lite-perf-gate": "^1.4.2",
-    "@zakkster/lite-utils": "1.0.0",
+    "@zakkster/lite-utils": "1.4.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },

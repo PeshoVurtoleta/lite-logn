@@ -6,7 +6,7 @@ names the commit, sha8, ADR or file it rests on; nothing here comes from memory.
 re-litigated without a new mechanism that clears every gate the original decision cleared.*
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
-D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) were added after the first pass. A new entry takes the next free number (#62 on) and is placed at
+D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E) were added after the first pass. A new entry takes the next free number (#63 on) and is placed at
 the end of its section; existing numbers never move. Sources: `decisions/NNNN-*.md` = the 22 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -348,6 +348,15 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     lite-lru); the fix is `Math.imul` (ROADMAP 11, C6), not applied because it changes the input stream.
     *Source: RESEARCH 14.6, 14.7.*
 
+    2026-12-06: C6 applied. The 5 heap-churn kernels in `benchmark/Dimensions.mjs` now step with
+    `Math.imul(t, 1103515245)`. Measured on node v26.8.2: the old stream, from seed 1, cycles after a
+    689-step tail with period 10466 (also 10466 from seeds 12345 and 0x2545F491); the imul stream does
+    not repeat within 4e6 steps. `test/BenchLcg.test.mjs` (3 tests) gates the step text at exactly 5
+    sites, a no-repeat-in-2^20 property, and a must-fail control on the old step. No D1 / witness number
+    came from the old stream (D1 rows come from `test/witness.mjs`); README's D2 / D6 / D7 / D8
+    summaries are from a pre-fix `npm run bench` run whose heap kernels used it. `npm run bench:report` re-run: PENDING (host not quiet).
+    *Source: test/BenchLcg.test.mjs; CHANGELOG [Unreleased].*
+
 ---
 
 ## D. Test-gate lessons
@@ -425,6 +434,22 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: test/LiteUtils.test.mjs, test/tools/lite-utils.mjs; review overlay
     `.handoff/overlay/lu-r1`; LiteRingBuffer LEDGER C15.*
 
+    2026-12-06 (1.5.3 cycle): the pin moved to lite-utils 1.4.1 (exact; the resolver wants exactly
+    1.4.1; the installed sha256 of the scripts used equals `git show v1.4.1:<file>` in LiteUtils, tag
+    c315b02). `bytecode-budget.sh` is byte-identical to 1.0.0, so the maxima were not re-measured and
+    still pass. Lesson (review mutant M6): a version-pin row needs a patch-level near-miss, not just the
+    old pin. Staging only 1.0.0 let a major.minor-only compare pass; the wrong-version row now stages
+    1.0.0 and 1.4.2. This supersedes "four scripts" and "the one gate" above: there are two gates in
+    `npm test`. The new one (maintainer ruling 2026-12-06 "Gate in npm test") is `import-audit`
+    (added in lite-utils 1.4.0) on the live `LogN.js`: `VERDICT CLEAN`, module sha256/8 equal to `LogN.js`'s,
+    and a must-fail control (`globalThis.__lognImportAuditControl = 1;` appended must end `VERDICT
+    DIRTY` with `  G added __lognImportAuditControl x<n>`). It gates `sideEffects: false` (no G / H / E /
+    L / M / P record; blind spots: lite-utils LEDGER #182), DETERMINISTIC tier, node 24 / 26 / 27 and
+    not pinned to v26.8.2. `test/LiteUtils.test.mjs` is now 19 tests. Report-only (ruling "Report-only
+    script"): `npm run v8:code-size-diff -- <before> <after>` (code-size-diff, added in lite-utils 1.3.0;
+    default `--fn _lcgNext`), not in `npm test` or `verify`, STATISTICAL / REPORTED.
+    *Source: test/LiteUtils.test.mjs; CHANGELOG [Unreleased].*
+
 ---
 
 ## E. Process lessons
@@ -453,6 +478,13 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     history-changing git inside the suite and scans the whole command text, so commit-message files
     are written with the Write tool then copied into place (`git apply` is likewise blocked: use `cp`).
     *Source: LiteLibrariesSuite/CLAUDE.md ("Git"); .handoff/NEXT.md ("Commit (maintainer)").*
+
+62. **A recipe that composes a sibling inherits the sibling's failure semantics: read its ADR, not its happy path.**
+    The U3 draft of GUIDE.md "Recipe: dual index" claimed a rejected op leaves both indexes
+    byte-identical. Review found that `CuckooMap.set`, on a failed placement, restores keys / values /
+    size / seed but NOT the slot layout (lite-o1 `O1.js:3430-3460`, `decisions/0017-cuckoomap.md:96-99`),
+    and that SkipList has no rank. Both were fixed before landing.
+    *Source: GUIDE.md "Recipe: dual index"; U3 review r1.*
 
 ---
 
@@ -494,6 +526,8 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     reverses the RESEARCH section 4 B-tree exclusion for the in-memory case and needs the
     maintainer's ruling plus an ADR first. Every speed number in it is REPORTED from another host.
     *Source: ROADMAP section 11; RESEARCH sections 4, 14.*
+
+    2026-12-06: C6 applied and C5 landed (1.5.3 cycle); lite-signal 1.6.0 shipped.
 
 59. **Known stale text and disclosed limits.**
     decisions/0022 (D-ETT3) still says the `_arcHash` mask is applied as `(h & _arcMask) >>> 0`;

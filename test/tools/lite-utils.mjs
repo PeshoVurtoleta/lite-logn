@@ -19,14 +19,14 @@
 //   lite-utils missing: DIR             (or: lite-utils missing: root R is not an absolute path)
 //   lite-utils package.json unreadable: P
 //   lite-utils package.json names X, want @zakkster/lite-utils
-//   lite-utils version V at DIR, want exactly 1.0.0
+//   lite-utils version V at DIR, want exactly 1.4.1
 //   lite-utils script missing: P       (or: lite-utils script missing: file is a T)
-// lite-utils 1.0.0 declares engines node >= 22 (this package's engines says >= 18): the
+// lite-utils 1.4.1 declares engines node >= 22 (this package's engines says >= 18): the
 // tooling is dev-only and runs on the maintainer's Node.
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
-export const LITE_UTILS_VERSION = '1.0.0';
+export const LITE_UTILS_VERSION = '1.4.1';
 export const LITE_UTILS_NAME = '@zakkster/lite-utils';
 
 // <root>/node_modules/@zakkster/lite-utils (no resolution, no walk-up). root: a path string.

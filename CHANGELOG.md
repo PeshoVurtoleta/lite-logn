@@ -8,26 +8,60 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Testing
 
-- `@zakkster/lite-utils` 1.0.0 is a devDependency, pinned exactly (`dependencies` stays empty).
-  `test/tools/lite-utils.mjs` resolves its scripts only from `node_modules/@zakkster/lite-utils` and
-  checks the version. No module change.
-- New `test/LiteUtils.test.mjs` (15 tests, in `npm test`):
-  - the resolver's version pin and fail-closed rows;
-  - sha256 pins of the four scripts used, plus a teeth row;
+- `@zakkster/lite-utils` is a devDependency, pinned exactly to 1.4.1 (was 1.0.0; `dependencies` stays
+  empty). `test/tools/lite-utils.mjs` resolves its scripts only from `node_modules/@zakkster/lite-utils`
+  and wants exactly 1.4.1. The installed sha256 of the six scripts used equals `git show v1.4.1:<file>`
+  in the lite-utils repo. `bytecode-budget.sh` is byte-identical to 1.0.0, so the gate maxima were not
+  re-measured and still pass. The inlining-budget-diff, deopt-diff and allocation-diff pins are
+  re-pinned. No module change.
+- `test/LiteUtils.test.mjs` (19 tests, in `npm test`; was 15):
+  - the resolver's version pin and fail-closed rows; the wrong-version row stages 1.0.0 (the old pin)
+    and 1.4.2 (a patch neighbour), so a major.minor-only compare fails it;
+  - sha256 pins of the scripts used (now including `import-audit.sh` and `code-size-diff.sh`), plus a
+    teeth row;
   - `bytecode-budget --self-test`;
-  - the gate `bytecode-budget --max _lcgNext=27,_arcHash=77,alloc=50,free=37 --node-version
-    v26.8.2` (lengths measured on node v26.8.2, one match per name);
+  - gate 1, `bytecode-budget --max _lcgNext=27,_arcHash=77,alloc=50,free=37 --node-version v26.8.2`
+    (lengths measured on node v26.8.2, one match per name);
   - one row per function at its length minus 1, which must fail;
-  - a revert row: the gate must fail on the 1.5.1 build, staged from `git show 9eb484c:LogN.js`, where
+  - a revert row: gate 1 must fail on the 1.5.1 build, staged from `git show 9eb484c:LogN.js`, where
     `_lcgNext` is 36 bytes. It is skipped, with a reason, only when that commit is absent (a shallow
     clone, or a copy with no git history);
-  - an exported `LOGN_LIB` cannot change which build the gate measures.
-- `npm test` now runs 784 tests (770 - 1 + 15).
-- The gate rows skip on any node other than v26.8.2, on Windows, and when bash is missing.
-- `test/LcgParity.test.mjs` keeps its 4 parity tests; its raw `--print-bytecode` gate moved into the
-  gate above.
+  - an exported `LOGN_LIB` cannot change which build the gate measures;
+  - gate 2 (new), `import-audit` (added in lite-utils 1.4.0) on the live `LogN.js`: the run must end
+    `VERDICT CLEAN` (exit 0) and the module line's sha256/8 must equal `LogN.js`'s. It gates the
+    `sideEffects: false` claim: no G / H / E / L / M / P record, i.e. no change in import-audit's
+    watched set (globals, watched prototypes and statics, env keys, process listeners, `node:fs` /
+    `node:url` / `node:async_hooks` exports, V8 protectors, open handles). Its blind spots are
+    lite-utils LEDGER #182. A must-fail control, a copy with `globalThis.__lognImportAuditControl = 1;`
+    appended, must end `VERDICT DIRTY` (exit 1) with the record `  G added __lognImportAuditControl x<n>`.
+    DETERMINISTIC tier. It runs on node 24 / 26 / 27 (the tool refuses other majors; the rows skip with
+    a reason there) and is not pinned to v26.8.2.
+- New `test/BenchLcg.test.mjs` (3 tests, in `npm test`) for the benchmark LCG fix (see the `benchmark/Dimensions.mjs` item below): a source
+  gate (the full step text `t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff;` at exactly 5 sites and
+  0 double-product multiplies in `benchmark/`; it fails on the pre-fix file), a no-repeat-in-2^20
+  property, and a must-fail control (the cycle finder sees tail 689 / period 10466 on the old step).
+- `npm test` now runs 791 tests (770 - 1 + 19 + 3).
+- The `bytecode-budget` gate rows skip on any node other than v26.8.2, on Windows, and when bash is
+  missing; the `import-audit` rows skip on a node major other than 24 / 26 / 27, on win32, and when bash is missing.
+- `test/LcgParity.test.mjs` keeps its 4 parity tests; its raw `--print-bytecode` gate moved into
+  gate 1.
 - New report-only scripts `npm run v8:bytecode`, `v8:inline-diff`, `v8:deopt-diff`, `v8:alloc-diff`
-  (`test/tools/v8-diff.mjs`; `v8:bytecode` runs `test/tools/v8-bytecode.mjs`). They are not in `verify`; run them under the host quiet lock.
+  (`test/tools/v8-diff.mjs`; `v8:bytecode` runs `test/tools/v8-bytecode.mjs`) and `v8:code-size-diff`
+  (`code-size-diff`, added in lite-utils 1.3.0; `npm run v8:code-size-diff -- <before> <after>`, default
+  `--fn _lcgNext`). They are not in `npm test` or `verify` (STATISTICAL / REPORTED); run them under the
+  host quiet lock.
+- Benchmark fix, `benchmark/Dimensions.mjs` (repo-only; `benchmark/` is not shipped): the 5 heap-churn kernels
+  (BinaryHeap, MinMaxHeap, BinomialHeap, PairingHeap, FibonacciHeap) built priorities with the LCG step `t * 1103515245 + 12345`, a double
+  product that loses low bits. From seed 1 the old stream cycled after a 689-step tail with period
+  10466 (also 10466 from seeds 12345 and 0x2545F491; node v26.8.2). The step is now
+  `Math.imul(t, 1103515245)`; the new stream does not repeat within 4e6 steps. No D1 / witness
+  number came from that stream (D1 rows come from `test/witness.mjs`); README's D2 / D6 / D7 / D8
+  summaries are from a pre-fix `npm run bench` run whose heap kernels used it. The module is unchanged.
+
+### Docs
+
+- GUIDE: new recipe "dual index" (a lite-o1 `CuckooMap` for point access plus a `SortedArray` side index
+  for range / successor / rank); the snippet was run, and it gives no speed numbers.
 
 ## [1.5.2] - 2026-11-07
 

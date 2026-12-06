@@ -151,7 +151,7 @@ npm run bench            # 128 cells -> benchmark/results.json + summary tables
 npm run bench:report     # the above, then benchmark/report.html (hand-rolled inline-SVG graphs)
 ```
 
-Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). Every applicable cell is a positive number; every inapplicable cell is the string `n/a` (never a numeric 0).
+Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 heap-member rows (BinaryHeap, MinMaxHeap, BinomialHeap, PairingHeap, FibonacciHeap) were measured before the 1.5.3 benchmark-LCG fix (C6) and will be refreshed by the next `npm run bench` run; no numbers change here. Every applicable cell is a positive number; every inapplicable cell is the string `n/a` (never a numeric 0).
 
 ### D1 -- the O(log n) Witness fit (per gated op-row)
 
@@ -1239,7 +1239,7 @@ Gated witness numbers (this machine, shared R^2 floor 0.958): BinaryHeap `pop` R
 
 ## Testing
 
-`node:test` only, zero runtime deps. `npm test` runs 784 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
+`node:test` only, zero runtime deps. `npm test` runs 791 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
 
 - `npm test` -- per-member contract + boundary + fuzz-vs-oracle suites, plus the cross-member `QaAudit` block (VERSION trinity, author-spelling guard, ASCII-only source, the six-file pack).
 - `npm run torture` -- `node --expose-gc test/torture.mjs`: 0 B/op on every hot path, `gc major = 0`, leak tracker `size 0/0`.
@@ -1248,7 +1248,7 @@ Gated witness numbers (this machine, shared R^2 floor 0.958): BinaryHeap `pop` R
 - `npm run test:perf:kinds` / `test:perf:noinline` -- the KIND-crossed allocation gate: every hot op driven with fractional / `2^31+` / negative / `2^53` / `2^30+` inputs from a `Float64Array`, minor-GC-counted under a pinned new-space against a self-calibrated one-box budget (the gate that can SEE a HeapNumber box). A lane still RED only because its fix is deferred would be listed in one explicit DEFERRED map (printed every run; a DEFERRED cell that turns GREEN fails the gate, so the list only shrinks). The map has been EMPTY since 1.4.1.
 - `npm run test:perf:harness` -- self-tests of the allocation gate (the budget matrix, the DEFERRED semantics, the stale-BOUNDARY / drift / flag teeth).
 - `npm run test:types` -- `tsc` over the ambient `LogN.d.ts` surface.
-- `npm run v8:bytecode` / `v8:inline-diff` / `v8:deopt-diff` / `v8:alloc-diff` -- [`@zakkster/lite-utils`](https://www.npmjs.com/package/@zakkster/lite-utils) 1.0.0 (an exact-pinned devDependency) reports: bytecode lengths, and inlining / deopt / young-GC diffs between two `LogN.js` builds. They are reports, not gates, and not in `verify`. The one gate, `bytecode-budget --max` on `_lcgNext` / `_arcHash` / `alloc` / `free` (node v26.8.2), runs inside `npm test`.
+- `npm run v8:bytecode` / `v8:inline-diff` / `v8:deopt-diff` / `v8:alloc-diff` / `v8:code-size-diff` -- [`@zakkster/lite-utils`](https://www.npmjs.com/package/@zakkster/lite-utils) 1.4.1 (an exact-pinned devDependency) reports: bytecode lengths, and inlining / deopt / young-GC / code-size diffs between two `LogN.js` builds. They are reports, not gates, and not in `npm test` or `verify`. Two gates run inside `npm test`: `bytecode-budget --max` on `_lcgNext` / `_arcHash` / `alloc` / `free` (node v26.8.2), and `import-audit` on `LogN.js`, which must end `VERDICT CLEAN` (node 24 / 26 / 27) and so gates `sideEffects: false`.
 - `npm run verify` -- all of the above in sequence.
 
 **Zero-GC note (S7 / S7k).** Steady-state hot paths are 0 B/op. The one documented allowance: a NON-inlined public call may box once per double ARGUMENT and once per double RETURN, and no more (a fractional / large double crossing a call boundary V8 does not inline is a ~16 B HeapNumber). Every such double-taking op ships a zero-box sibling that reads from a caller-owned typed array -- `Fenwick.setFrom` / `SegmentTree.setFrom` / `WaveletTree.quantileInto` -- and `WaveletTree.rebuildFrom` reuses its buffers, so a per-frame / per-render consumer stays fully allocation-free. The plain forms remain as the one-box controls.

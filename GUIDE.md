@@ -1115,6 +1115,91 @@ every op flips EDGES + arc indices only, so even a link / cut storm allocates no
 
 ---
 
+## Recipe: dual index -- O(1) point access + an ordered side index
+
+**The problem.** One data set needs BOTH point lookups by key (hot, O(1)) AND
+range / successor / predecessor / rank queries (O(log n)). No single structure
+gives both cheaply: a hash cannot order, and a sorted array pays O(log n) for
+every point read.
+
+**The recipe.** Keep two indexes over the same keys. Point access goes to a hash
+from `@zakkster/lite-o1` -- `CuckooMap` is the exact-match map for safe-integer
+keys (`get` / `has` / `delete` are worst-case O(1)). If the point side is a
+bounded cache, use a member of `@zakkster/lite-lru` instead (see its
+`llms.txt`). Range, successor, predecessor and rank go to a lite-logn
+`SortedArray` side index.
+
+```js
+import { CuckooMap } from '@zakkster/lite-o1';
+import { SortedArray } from '@zakkster/lite-logn';
+
+const CAP = 1024;
+const point = new CuckooMap(CAP);   // usable capacity >= CAP
+const side = new SortedArray(CAP);  // the binding capacity: exactly CAP
+
+// ONE door for writes. Validate everything BEFORE the first write.
+function put(k, v) {
+  if (!Number.isSafeInteger(k)) throw new TypeError('key must be a safe integer');
+  if (!Number.isFinite(v)) throw new TypeError('value must be finite');
+  if (!point.has(k) && side.size >= side.capacity) throw new RangeError('full');
+  point.set(k, v); // the write that can still fail (placement) goes first
+  side.set(k, v);  // cannot fail after the checks above
+}
+function remove(k) {
+  const a = point.delete(k);
+  const b = side.delete(k);
+  return a && b;
+}
+
+for (const k of [50, 10, 40, 20, 30]) put(k, k * 100);
+put(20, 2222);                       // update: both indexes, no shift
+
+console.log(point.get(20));          // 2222   (hash, point read)
+console.log(side.successor(20));     // 30     (smallest key > 20)
+console.log(side.predecessor(20));   // 10     (largest key < 20)
+console.log(side.rank(35));          // 3      (keys 10, 20, 30 are < 35)
+console.log([...side.rangeIter(15, 45)].join(',')); // 20,30,40
+
+console.log(remove(30));             // true
+console.log(point.has(30), side.has(30)); // false false
+console.log(side.successor(20));     // 40
+
+try { put(NaN, 1); } catch (e) { console.log(e.message); } // key must be a safe integer
+console.log(point.size, side.size);  // 4 4  (rejected op wrote nothing)
+```
+
+**Consistency rules (fail closed).**
+
+- Validate key and value before the first write. The hash accepts safe-integer
+  keys; `SortedArray` accepts finite keys and values and throws on a non-finite
+  one. Use the stricter of the two (a safe integer key, a finite value), so a
+  validation or capacity reject leaves both indexes byte-identical.
+- Check capacity up front. `SortedArray` throws when full; the hash throws at its
+  load ceiling or when it cannot place a key. Size the hash for at least the
+  side index's capacity and pre-check the side index's `size` for a new key.
+- Order of writes: the hash first, because it is the one that can still throw
+  after validation (placement); then the side index, which cannot fail once the
+  checks passed. A throw from the hash then leaves the side index
+  byte-identical; the hash itself keeps its logical contents (same keys,
+  values, size and seed) but not its slot layout, and if even that restore
+  fails it throws a loud `[lite-o1]` invariant error (lite-o1 decisions/0017).
+- Deletes hit BOTH indexes, every time. A key left in only one index is a
+  silent wrong answer on the other query path.
+
+**Reach for it when** the data is read by exact key on the hot path and also
+queried by order (nearest key, window, rank), and writes are comparatively rare.
+
+**Avoid it when:**
+
+- Writes are heavy. `SortedArray.set` of a new key and `delete` are O(n) tail
+  shifts (0 B/op, but O(n) work); a write-heavy set wants `Treap` (or
+  `SkipList` if you never need `rank`) as the side index instead.
+- Memory matters: every key is stored twice, once per index.
+- You only ever need point access -- skip the side index. You only ever need
+  ordered access -- skip the hash.
+
+---
+
 ## Family boundary (where NOT to reach for lite-logn)
 
 - **Bounded-integer priorities** -> `@zakkster/lite-o1` `BucketQueue` (Dial,

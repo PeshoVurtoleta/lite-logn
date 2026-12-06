@@ -1,13 +1,14 @@
-// v8-diff.mjs -- REPORTED V8 diff tools (@zakkster/lite-utils 1.0.0) over two LogN.js builds.
+// v8-diff.mjs -- REPORTED V8 diff tools (@zakkster/lite-utils 1.4.1; inline, deopt, alloc, size = code-size-diff.sh) over two LogN.js builds.
 //
-//   node test/tools/v8-diff.mjs <inline|deopt|alloc> <before LogN.js> <after LogN.js> [-- extra tool args]
-//   npm run v8:inline-diff -- <before> <after>     (also v8:deopt-diff, v8:alloc-diff)
+//   node test/tools/v8-diff.mjs <inline|deopt|alloc|size> <before LogN.js> <after LogN.js> [-- extra tool args]
+//   npm run v8:inline-diff -- <before> <after>     (also v8:deopt-diff, v8:alloc-diff, v8:code-size-diff)
 //
 // Writes two tiny driver shims (each sets LOGN_LIB to one build and imports test/v8/drv-hot.mjs)
 // under .handoff/v8/<tool>-<timestamp>/, runs the resolved lite-utils script with --out there, prints
 // its stdout, and exits with the tool's own code (0 SAME, 1 DIFF, 2 NO-VERDICT). Exit 2 also when
 // no `VERDICT ` line appears (or on any refused argument). Statistical tier: REPORTED, never a gate.
-// Default --fn: _lcgNext for inline / deopt (alloc-diff takes no --fn).
+// Default --fn: _lcgNext for inline / deopt / size (alloc-diff takes no --fn). For size, the wider
+// list _lcgNext,_arcHash,alloc,free was not smoke-tested; pass it with `-- --fn ...` and read the verdict.
 // TIMED RUNS go through the quiet lock:
 //   node ~/.claude/hooks/quiet-lock.mjs run "lite-logn <what>" -- npm run v8:inline-diff -- A B
 // ic-diff is deliberately not wired: no claim of this package is about IC state.
@@ -19,7 +20,7 @@ import { liteUtilsScript } from './lite-utils.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const DRV = join(ROOT, 'test', 'v8', 'drv-hot.mjs');
-const TOOLS = { inline: 'inlining-budget-diff.sh', deopt: 'deopt-diff.sh', alloc: 'allocation-diff.sh' };
+const TOOLS = { inline: 'inlining-budget-diff.sh', deopt: 'deopt-diff.sh', alloc: 'allocation-diff.sh', size: 'code-size-diff.sh' };
 
 function die(why) { process.stderr.write('v8-diff: ' + why + '\n'); process.exit(2); }
 
