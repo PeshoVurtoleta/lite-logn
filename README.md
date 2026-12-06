@@ -149,6 +149,7 @@ A repo-only, eight-dimension benchmark suite (`benchmark/`, ADOPTED field-for-fi
 ```sh
 npm run bench            # 128 cells -> benchmark/results.json + summary tables
 npm run bench:report     # the above, then benchmark/report.html (hand-rolled inline-SVG graphs)
+npm run bench:disclose   # random-access curve 2^14 -> 1e7 beyond the gated window (REPORTED, not gated)
 ```
 
 Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 heap-member rows (BinaryHeap, MinMaxHeap, BinomialHeap, PairingHeap, FibonacciHeap) were measured before the 1.5.3 benchmark-LCG fix (C6) and will be refreshed by the next `npm run bench` run; no numbers change here. Every applicable cell is a positive number; every inapplicable cell is the string `n/a` (never a numeric 0).
@@ -190,6 +191,35 @@ Each op fits `nsPerOp = intercept + slope*log2(n)`. ON-LINE = `R^2 >= 0.958` (th
 **Scapegoat amortized-trace (the rebuild honesty).** Scapegoat's `get` is WORST-case O(log n) (a deterministic weight-balance height bound), so it carries no expected-op MAX-single-op disclosure. The rebuild spike lives on the AMORTIZED `set` path; D1 proves the amortization not with a per-op line but with an amortized-trace assertion -- the cumulative ascending-insert (rebuild-heavy) cost/op tracks a LOG curve (last/first ratio `~1.5x` over `[2^11, 2^17]`, gated `< 4x`) where a rebuild-less BST would blow to `~64x`.
 
 **SkipList counter-foil (the order tax).** A native `Map` is O(1) at get/set (`~27 ns/op`, FLATTER than any log line) but ORDER-BLIND: it cannot answer `successor` / `predecessor` / `rangeIter`. The log factor SkipList pays buys exactly the ordered queries Map cannot. SkipList is EXPECTED O(log n), so D1 also DISCLOSES its MAX single insert (an unlucky tall tower over a randomized build: `~18-130 us`, not gated).
+
+### Beyond the gated window (disclosed, not gated)
+
+The gated witness kernels for these rows cycle a precomputed target set (1024 random targets for SortedArray / SkipList / Treap / Scapegoat / CartesianTree / WaveletTree; a shuffled permutation of the n <= 2^17 resident keys for SplayTree), so the paths they touch stay warm in cache even at a large `n`; that is deliberate (the witness fits the structural level count, not DRAM latency). The disclosure script `benchmark/Disclosure.mjs` (`npm run bench:disclose`, repo-only, NOT in `verify`, NOT shipped) draws a FRESH index from an inline LCG on every op, so the access is truly random and the curve shows the cache / TLB / DRAM cost the gated window excludes. Tier: REPORTED -- a measurement on one host, not a law; it gates nothing.
+
+Median ns/op per cell (xAnchor = median at that `n` / median at `n = 16384`; **bold** = the cell lies inside that op-row's gated witness window). A cell whose estimated footprint exceeds the 512 MiB cap is not built and reads `cap (est N MiB)` -- never a number, never 0:
+
+| op-row | n = 16384 | n = 1e5 | n = 3e5 | n = 1e6 | n = 3e6 | n = 1e7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `SortedArray.get` | **70.0 ns (x1)** | **87.5 ns (x1.25)** | 100.6 ns (x1.44) | 117.2 ns (x1.67) | 156.0 ns (x2.23) | 232.6 ns (x3.32) |
+| `SkipList.get` | **144.5 ns (x1)** | **237.9 ns (x1.65)** | 309.2 ns (x2.14) | 580.2 ns (x4.02) | 1598.1 ns (x11.06) | cap (est 1144.4 MiB) |
+| `SkipList.set` | **274.3 ns (x1)** | 426.2 ns (x1.55) | 523.8 ns (x1.91) | 828.5 ns (x3.02) | 1722.8 ns (x6.28) | cap (est 1144.4 MiB) |
+| `Treap.get` | **99.9 ns (x1)** | **159.5 ns (x1.6)** | 227.4 ns (x2.28) | 324.5 ns (x3.25) | 751.6 ns (x7.53) | 1698.9 ns (x17.01) |
+| `Scapegoat.get` | **82.6 ns (x1)** | **130.1 ns (x1.57)** | 169.5 ns (x2.05) | 231.9 ns (x2.81) | 377.7 ns (x4.57) | 786.8 ns (x9.52) |
+| `SplayTree.get` | **131.2 ns (x1)** | **196.2 ns (x1.5)** | 265.4 ns (x2.02) | 420.6 ns (x3.2) | 964.7 ns (x7.35) | 1893.3 ns (x14.43) |
+| `CartesianTree.rangeMinIndex` | **63.0 ns (x1)** | **70.1 ns (x1.11)** | 90.3 ns (x1.43) | 205.2 ns (x3.26) | 288.8 ns (x4.58) | cap (est 1182.6 MiB) |
+| `WaveletTree.quantile` | **220.4 ns (x1)** | **228.0 ns (x1.03)** | 287.8 ns (x1.31) | 336.4 ns (x1.53) | 418.9 ns (x1.9) | 589.3 ns (x2.67) |
+
+Read it as a curve, not a verdict: the SkipList rows (random tower slots per level) and the pointer BSTs climb steeply as n grows past ~3e5, while `SortedArray.get` (contiguous search) and `WaveletTree.quantile` (level-packed bitvectors) rise gently. `SkipList` and `CartesianTree` stop at `n = 3e6` under the cap (SkipList links = columns x (capacity + 1) `Uint32`; CartesianTree carries an n x L lift table).
+
+Left out, and why:
+
+- `Fenwick` x2, `SegmentTree` x2, `PersistentSegTree.query`: their gated kernels use a fixed index / window, so the same cells are read every op and stay cache-resident at any `n`; a curve would read as immunity to cache misses. A random-index version would be a new workload, not this disclosure.
+- The five heaps (`BinaryHeap`, `MinMaxHeap`, `BinomialHeap`, `PairingHeap`, `FibonacciHeap`): drain workloads (pop the minimum until empty), not random access; the `BinaryHeap` arity A/B belongs to ROADMAP C3.
+- `Fenwick2D`, `SegmentTree2D`: sized by the square side, not `n` (SegmentTree2D at side 2^11 is already 128 MiB).
+- `MergeSortTree`: (H + 1) x n `Float64` is ~2 GB at `n = 1e7`.
+- `LinkCutTree`, `EulerTourTree`: dynamic-topology members, not a random-index read workload; EulerTourTree alone is ~200 B per vertex.
+
+Provenance: 2026-12-06, Apple M4 Pro (arm64), 12 cpus, Node v26.8.2; K = 9 batches x B = 2^18 ops per cell after a 2^18-op warm-up, memory cap 512 MiB; each published cell is the median of 3 process runs, each launched through `quiet-lock run --strict` (checked QUIET at the START only): r1 load1 1.94 -> 1.48, r2 1.48 -> 2.97, r3 1.91 -> 2.44 (r2 and r3 both ended above the QUIET line, baseline 1.34 + 1 = 2.34); baseline 1.34. The cells are raw medians: the floor (LCG draw + sink, no op under test), 4.74 ns/op (median of 3), is NOT subtracted. Cross-run spread per cell, (max - min) / median across the 3 runs, is up to 88.7% (`Scapegoat.get`, n = 1e7); the median of 3 absorbs one outlier run, but cells above 25% are loud: `SkipList.get` 1e6 (57.4%), `SkipList.set` 1e6 (52.6%) and 3e6 (37.7%), `Treap.get` 1e6 (44.7%) and 3e6 (48.4%), `Scapegoat.get` 1e7 (88.7%). No cell saw a GC event in its timed batches. The heap rows of D2 / D6 / D7 / D8 above are still pre-C6; this table does not touch them.
 
 ### D3 -- memory (bytes / live vs a theoretical floor)
 
@@ -1239,7 +1269,7 @@ Gated witness numbers (this machine, shared R^2 floor 0.958): BinaryHeap `pop` R
 
 ## Testing
 
-`node:test` only, zero runtime deps. `npm test` runs 791 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
+`node:test` only, zero runtime deps. `npm test` runs 797 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
 
 - `npm test` -- per-member contract + boundary + fuzz-vs-oracle suites, plus the cross-member `QaAudit` block (VERSION trinity, author-spelling guard, ASCII-only source, the six-file pack).
 - `npm run torture` -- `node --expose-gc test/torture.mjs`: 0 B/op on every hot path, `gc major = 0`, leak tracker `size 0/0`.

@@ -4,6 +4,23 @@ All notable changes to `@zakkster/lite-logn` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `benchmark/Disclosure.mjs` and `npm run bench:disclose` (ROADMAP C4): a published, ungated
+  random-access curve beyond each gated window, 2^14 -> 1e7, for 8 op-rows (SortedArray `get`,
+  SkipList `get` / `set`, Treap `get`, Scapegoat `get`, SplayTree `get`, CartesianTree
+  `rangeMinIndex`, WaveletTree `quantile`). Every op draws a fresh index from an inline LCG, where
+  the gated witness cycles precomputed targets. REPORTED tier (LEDGER #40): repo-only, not in
+  `verify`, not shipped, gates nothing. Cells whose estimated footprint exceeds the 512 MiB cap are
+  skipped before allocating. README gains "Beyond the gated window (disclosed, not gated)" with
+  the table, the rows left out and why, and provenance. No change to `LogN.js`, the witness or
+  `files[]`.
+- New `test/Disclosure.test.mjs` (6 tests, in `npm test`): shape / controls / source, GC budget with
+  an allocation must-fail control, retention with a keep-alive must-fail control.
+- `npm test` now runs 797 tests (791 + 6).
+
 ## [1.5.3] - 2026-12-06
 
 ### Testing
@@ -1432,9 +1449,6 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v0.6.0...v0.7.0
-[0.4.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/PeshoVurtoleta/lite-logn/releases/tag/v0.1.0
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.3...HEAD
+[1.5.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.2...v1.5.3
+[1.5.2]: https://github.com/PeshoVurtoleta/lite-logn/releases/tag/v1.5.2

@@ -221,6 +221,15 @@ measures every member across eight dimensions; D1 is the O(log n) Witness itself
 (delegated to `test/witness.mjs`). One run, Apple M4 Pro (arm64), Node v26 --
 machine-specific, reproducible from seed `0x9e3779b1`.
 
+**Beyond the gated window.** The gated witness kernels cycle a precomputed target set
+(1024 random targets, or for SplayTree a permutation of its n <= 2^17 resident keys), so they
+deliberately stay cache-resident. `npm run bench:disclose` is the
+ungated companion: a fresh random index on every op, 2^14 up to 1e7, for the
+SkipList, Treap, Scapegoat, SplayTree, SortedArray, CartesianTree and WaveletTree
+rows (REPORTED, one host, not in `verify`). The table, the rows left out and why,
+and the provenance are in the README section
+[Beyond the gated window](./README.md#beyond-the-gated-window-disclosed-not-gated).
+
 **Per-level cost (D1 slope, ns/level -- the price of one added level per doubling):**
 
 The default log2(n)-axis ops, cheapest per level first:
@@ -397,6 +406,9 @@ cache-resident `[2^9, 2^14]` so the fit sees the structural level count, not DRA
 latency. Both O(n) foils -- a linear scan per search, a sorted-array insert per write
 -- must MISS the floor. The witness ALSO prints the MAX single insert (the unlucky-
 tower tail): if your workload cares about the tail, not the mean, read that bar.
+The SkipList `get` / `set` sweeps are cache-resident on purpose; the disclosure
+(`npm run bench:disclose`, see Measured cost) shows what a uniformly random access
+costs beyond them.
 
 ---
 

@@ -957,3 +957,29 @@ session of 2026-10-20). Not measured; not on the ROADMAP until a consumer is nam
 candidate roster with its explicit boundary, reference implementations, and the demo direction for the
 lite-logn project. It is an internal research reference, modeled on lite-o1/RESEARCH.md, and is a PLAN,
 not a go: no building until the user greenlights it.*
+
+---
+
+## 16. Hacker's Delight intake: the 0-indexed Fenwick form (2026-11-12) -- a note, no change
+
+Source: Hacker's Delight (Warren, 2nd ed. 2012) via cp-algorithms "Bit manipulation" and the Go port
+https://github.com/nikolaydubina/go-hackers-delight (MIT, one file per book section, active 2026-11; checked 2026-11-12). Teaching write-up:
+`../../Learning/Bitwise.md` PART 15. Every formula named below was checked against a naive per-bit
+oracle (2,000,000 random int32 + edge words, Node 26.8.2, 0 mismatches). Nothing here is timed, nothing
+shipped changes, and none of it is a PROPOSAL.
+
+- **The 0-indexed Fenwick tree uses the two cp-algorithms tricks.** lite-logn's Fenwick is 1-indexed and
+  walks with `i & -i`. The 0-indexed form (cp-algorithms "Fenwick tree") uses:
+  - update: `for (; i < n; i = i | (i + 1)) t[i] += d` (set the lowest 0 bit);
+  - prefix: `for (; i >= 0; i = (i & (i + 1)) - 1) s += t[i]` (clear the trailing 1s, then step back).
+
+  Checked against a naive prefix sum at n = 1, 2, 7, 64 and 1000 (20,000 random ops each): 0 mismatches,
+  at most ceil(log2(n + 1)) prefix steps.
+- **Same O(log n), and neither form is faster on paper.** 0-indexed removes the `+ 1` translation at the API
+  edge; 1-indexed keeps `t[0]` free. No change is proposed. If an API ever exposes the raw tree, document
+  which convention it uses.
+- **Doc finding already recorded** (LiteBisect inventory, ROADMAP lead): LogN.js:7528 calls
+  `MergeSortTree._lb` "Branch-free". The loop is branchy and is an upper bound.
+- **The Go port's own benchmarks agree with Bitwise.md 12.10.** On its arm64 run, the plain or built-in
+  version beat the book's trick for leading zeros and for division by small constants. A book trick is a
+  candidate for a measurement, not a speedup.

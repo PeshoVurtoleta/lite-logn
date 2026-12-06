@@ -1,0 +1,177 @@
+// Disclosure.test.mjs -- oracle for benchmark/Disclosure.mjs (U4 / C4, plan ASSERTIONS A2-A4).
+// Expected values come from the plan contract, never from running the module.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const MOD_PATH = fileURLToPath(new URL('../benchmark/Disclosure.mjs', import.meta.url));
+const MOD_URL = pathToFileURL(MOD_PATH).href;
+const { median, ROWS, runDisclosure } = await import(MOD_URL);
+const { MEMBERS } = await import('./witness.mjs');
+
+const ROW_ORDER = [
+    'SortedArray.get', 'SkipList.get', 'SkipList.set', 'Treap.get',
+    'Scapegoat.get', 'SplayTree.get', 'CartesianTree.rangeMinIndex', 'WaveletTree.quantile',
+];
+const SIZES = [1024, 4096];
+const A2_OPTS = { sizes: SIZES, batches: 3, iters: 512, warm: 512 };
+
+function pos(x) { return typeof x === 'number' && Number.isFinite(x) && x > 0; }
+function nnInt(x) { return Number.isInteger(x) && x >= 0; }
+
+test('A2 shape: 8 rows in ROWS order, 2 cells each, sane fields', async () => {
+    assert.deepEqual(ROWS.map((r) => r.id), ROW_ORDER);
+    assert.ok(Object.isFrozen(ROWS));
+    const res = await runDisclosure(A2_OPTS);
+    assert.equal(res.rows.length, 8);
+    assert.ok(pos(res.floor));
+    assert.deepEqual(res.grid, SIZES);
+    assert.deepEqual(res.rows.map((r) => r.row), ROW_ORDER);
+    for (const r of res.rows) {
+        const spec = ROWS.find((x) => x.id === r.row);
+        const m = MEMBERS.find((x) => x.name === spec.name && x.op === spec.op);
+        assert.ok(m, 'ROWS entry matches a MEMBERS entry: ' + r.row);
+        assert.equal(r.name, spec.name);
+        assert.equal(r.op, spec.op);
+        assert.equal(r.gatedTop, Math.max(...m.sweep), r.row + ' gatedTop');
+        assert.equal(r.cells.length, 2);
+        for (let i = 0; i < 2; i++) {
+            const c = r.cells[i];
+            const t = r.row + '@' + SIZES[i];
+            assert.equal(c.n, SIZES[i], t);
+            for (const k of ['median', 'min', 'max', 'perLevel', 'xAnchor', 'bytes']) {
+                assert.ok(pos(c[k]), t + ' ' + k + '=' + c[k]);
+            }
+            assert.deepEqual(Object.keys(c).sort(), ['bytes', 'inWindow', 'majors', 'max', 'median', 'min', 'n', 'perLevel', 'scavenges', 'xAnchor'], t + ' cell keys');
+            assert.ok(c.min <= c.median && c.median <= c.max, t + ' min<=median<=max');
+            assert.ok(nnInt(c.scavenges) && nnInt(c.majors), t + ' gc counts');
+            assert.equal(typeof c.inWindow, 'boolean');
+            assert.equal(c.inWindow, c.n <= r.gatedTop, t + ' inWindow');
+        }
+        assert.equal(r.cells[0].xAnchor, 1, r.row + ' anchor');
+    }
+});
+
+test('A2 controls: capBytes skips, even batches rejects, median contract', async () => {
+    const res = await runDisclosure({ ...A2_OPTS, capBytes: 1 });
+    let cells = 0;
+    for (const r of res.rows) {
+        for (const c of r.cells) {
+            cells++;
+            assert.equal(c.skipped, 'cap');
+            assert.ok(pos(c.estBytes), r.row + ' estBytes');
+            assert.equal(typeof c.median, 'undefined');
+        }
+    }
+    assert.equal(cells, 16);
+    await assert.rejects(runDisclosure({ ...A2_OPTS, batches: 4 }), RangeError);
+    assert.throws(() => median([]), RangeError);
+    assert.throws(() => median([1, 2]), RangeError);
+    const inp = [3, 1, 2];
+    assert.equal(median(inp), 2);
+    assert.deepEqual(inp, [3, 1, 2]);
+});
+
+test('A2 source: imports, no TARGETS, kernels carry the LCG step', () => {
+    const src = readFileSync(MOD_PATH, 'utf8');
+    const specs = [...src.matchAll(/(?:^|\n)\s*import\s[^'"]*?['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    const dyn = [...src.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+    for (const s of specs.concat(dyn)) {
+        assert.ok(s === '../LogN.js' || s.startsWith('node:'), 'import specifier ' + s);
+    }
+    assert.ok(specs.includes('../LogN.js'));
+    assert.ok(!/\bTARGETS\b/.test(src), 'no TARGETS');
+    const re = /function\s+(kernel\w*)\s*\(/g;
+    const starts = [];
+    let m;
+    while ((m = re.exec(src)) !== null) starts.push({ name: m[1], at: m.index });
+    assert.ok(starts.length >= 9, 'kernels: ' + starts.length);
+    const lcg = /Math\.imul\(\s*s\s*,\s*1664525\s*\)\s*\+\s*1013904223/;
+    for (let i = 0; i < starts.length; i++) {
+        const body = src.slice(starts[i].at, i + 1 < starts.length ? starts[i + 1].at : src.length);
+        // A kernel body ends before the next top-level function; check up to the next "\nfunction"/"\nasync function".
+        const cut = body.slice(1).search(/\n(?:async\s+)?function\s|\nexport\s/);
+        const own = cut < 0 ? body : body.slice(0, cut + 1);
+        assert.match(own, lcg, starts[i].name + ' has the LCG step');
+        const code = own.replace(/\/\/[^\n]*/g, '');
+        for (const x of code.matchAll(/(\w+)\s*\[([^\]]*)\]/g)) assert.ok((x[1] === 'LCG' || x[1] === 'SINK') && x[2].trim() === '0', starts[i].name + ' indexes only LCG[0] / SINK[0]: ' + x[0]);
+    }
+});
+
+function runChild(flags, script) {
+    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', script], {
+        env: { PATH: process.env.PATH },
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: 120000,
+    });
+    assert.equal(r.status, 0, 'child failed: ' + r.stderr);
+    const lines = r.stdout.trim().split('\n');
+    return JSON.parse(lines[lines.length - 1]);
+}
+
+test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', () => {
+    const script = `
+        const { runDisclosure } = await import(${JSON.stringify(MOD_URL)});
+        const res = await runDisclosure({ sizes: [1024, 4096], batches: 3, iters: 65536, warm: 262144, allocControl: true });
+        console.log(JSON.stringify(res.rows.map((r) => ({ row: r.row, cells: r.cells.map((c) => ({ n: c.n, skipped: c.skipped, scavenges: c.scavenges, majors: c.majors })) }))));
+    `;
+    const rows = runChild(['--expose-gc', '--max-semi-space-size=1'], script);
+    assert.equal(rows.length, 9);
+    for (let i = 0; i < 8; i++) {
+        assert.equal(rows[i].row, ROW_ORDER[i]);
+        assert.equal(rows[i].cells.length, 2);
+        for (const c of rows[i].cells) {
+            assert.equal(c.skipped, undefined);
+            assert.equal(c.scavenges, 0, rows[i].row + '@' + c.n + ' scavenges');
+            assert.equal(c.majors, 0, rows[i].row + '@' + c.n + ' majors');
+        }
+    }
+    const ctl = rows[8];
+    assert.equal(ctl.row, '__allocControl');
+    for (const c of ctl.cells) assert.ok(c.scavenges >= 1, 'control @' + c.n + ' scavenges=' + c.scavenges);
+});
+
+function retentionScript(keep) {
+    return `
+        const { runDisclosure } = await import(${JSON.stringify(MOD_URL)});
+        const { createLeakTracker } = await import('@zakkster/lite-leak');
+        const tracker = createLeakTracker({ name: 'disclosure-test', onWarning: () => {} });
+        const noop = () => {};
+        const kept = [];
+        const results = [];
+        let tracked = 0;
+        for (let cycle = 0; cycle < 3; cycle++) {
+            results.push(await runDisclosure({
+                sizes: [1024, 4096], batches: 3, iters: 512, warm: 512,
+                onBuilt: (inst, rowId, n) => {
+                    tracker.track(inst, noop, rowId + '@' + n + '#' + cycle, { audit: true });
+                    tracked++;
+                    ${keep ? 'kept.push(inst);' : ''}
+                },
+            }));
+        }
+        let live = tracker.size();
+        for (let g = 0; g < 40 && live > 0; g++) {
+            globalThis.gc();
+            await new Promise((r) => setTimeout(r, 25));
+            live = tracker.size();
+        }
+        console.log(JSON.stringify({ tracked, live, kept: kept.length, results: results.length }));
+    `;
+}
+
+test('A4 retention: all 48 built instances are collected after the run', () => {
+    const o = runChild(['--expose-gc'], retentionScript(false));
+    assert.equal(o.tracked, 48);
+    assert.equal(o.live, 0);
+});
+
+test('A4 control: instances kept alive stay tracked (size 48)', () => {
+    const o = runChild(['--expose-gc'], retentionScript(true));
+    assert.equal(o.tracked, 48);
+    assert.equal(o.kept, 48);
+    assert.equal(o.live, 48);
+});

@@ -6,7 +6,7 @@ names the commit, sha8, ADR or file it rests on; nothing here comes from memory.
 re-litigated without a new mechanism that clears every gate the original decision cleared.*
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
-D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E) were added after the first pass. A new entry takes the next free number (#63 on) and is placed at
+D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 (end of C), #64 (end of B) were added after the first pass. A new entry takes the next free number (#65 on) and is placed at
 the end of its section; existing numbers never move. Sources: `decisions/NNNN-*.md` = the 22 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -27,7 +27,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
    to 30 bits beats `>>> 0`. *(#17, #18, #19, #20, #29, #30)*
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
-   a rejected op leaves byte-identical state. *(#10, #24, #25, #26, #47)*
+   a rejected op leaves byte-identical state. *(#10, #24, #25, #26, #47, #64)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -264,7 +264,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     only with 32-bit Smis (Node); on pointer-compressed Chrome / Edge / Electron (31-bit Smi) about half
     of all states are HeapNumbers, a cost only where the call is not inlined. Reworded; that case is
     NOT measured.
-    *Source: a4a0d33; .handoff/research/smi/FINDINGS.md (P1-P3, Verdict); CHANGELOG [Unreleased].*
+    *Source: a4a0d33; .handoff/research/smi/FINDINGS.md (P1-P3, Verdict); CHANGELOG [1.5.2].*
 
 31. **Docs shipped stale.**
     Published 1.1.0 `llms.txt` (a `files[]` member) omitted WaveletTree although version-stamped 1.1.0;
@@ -277,6 +277,16 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     a version trinity pinned to `'1.0.0'`; a header claiming 16 members; an `svg{display:block}` that
     overrode `[hidden]`.
     *Source: CHANGELOG 1.1.1, 0.14.0, 1.5.0, 1.5.1 (DM1-DM7); ROADMAP section 10.*
+
+64. **A NaN size estimate passed both memory compares: write `!(x <= bound)`, never `x > bound`.**
+    The disclosure script's cap check (`est > cap` -> skip) and footprint check (`bytes > 1.1 x
+    est` -> throw) both read false for a NaN `bytesAt(n)`, so a bad estimate was built anyway and
+    the footprint check could not fire (fail open). Caught in review. Fixed to the NaN-safe form
+    `!(est <= cap)` plus an explicit finite, > 0 check on both the estimate and the measured bytes.
+    Same family as law 3 (a `| 0` or `>` guard fails OPEN; a finite input must not fold to a
+    sticky NaN).
+    *Source: benchmark/Disclosure.mjs (cell builder); test/Disclosure.test.mjs;
+    CHANGELOG [Unreleased].*
 
 ---
 
@@ -338,7 +348,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     inlining-budget decisions only (verdict SAME, `_lcgNext` inlined at every warm site, but `link@TF`
     used 740 of 920 and dropped `_arcInsert` / `_merge` / `_reroot`). Whether TurboFan still lowers the
     context-slot `imul` is covered by the t2 logs; the speed A/B is PENDING (CHANGELOG says so).
-    *Source: .handoff/research/smi/FINDINGS.md (P1-P3); CHANGELOG [Unreleased].*
+    *Source: .handoff/research/smi/FINDINGS.md (P1-P3); CHANGELOG [1.5.2].*
 
 40. **Published curves stay inside the gated window; beyond it is disclosed, not gated.**
     The witness fits SkipList `set` over the cache-resident 2^9..2^14 window so the fit sees the
@@ -355,7 +365,31 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     sites, a no-repeat-in-2^20 property, and a must-fail control on the old step. No D1 / witness number
     came from the old stream (D1 rows come from `test/witness.mjs`); README's D2 / D6 / D7 / D8
     summaries are from a pre-fix `npm run bench` run whose heap kernels used it. `npm run bench:report` re-run: PENDING (host not quiet).
-    *Source: test/BenchLcg.test.mjs; CHANGELOG [Unreleased].*
+    *Source: test/BenchLcg.test.mjs; CHANGELOG [1.5.3].*
+
+    2026-12-06 (s3): the `npm run bench:report` re-run stays PENDING: all three attempts this burst
+    (08:00, 08:09, 08:18 UTC) were refused NOISY by `quiet-lock run --strict` (exit 76), so the heap
+    rows are still pre-C6.
+
+    2026-12-06: the disclosure landed (ROADMAP C4). `benchmark/Disclosure.mjs` (`npm run
+    bench:disclose`, repo-only, not in `verify`) times 8 random-access op-rows from 2^14 to 1e7 with
+    a fresh LCG index per op; REPORTED tier (a measurement, not a law; it gates nothing). The table,
+    the rows left out and their reasons, and the provenance are in README "Beyond the gated window
+    (disclosed, not gated)"; `test/Disclosure.test.mjs` (6 tests, in `npm test`) pins shape,
+    controls, GC budget and retention.
+    *Source: benchmark/Disclosure.mjs; test/Disclosure.test.mjs; README;
+    CHANGELOG [Unreleased].*
+
+63. **A zero-GC gate with a short JIT warm-up flakes: gate at the published warm-up.**
+    The disclosure's GC check (scavenges counted inside the timed batches) was tried at short
+    warm-ups on the same kernels: warm 512 scavenged in 5 of 5 runs, warm 4096 in 2 of 12, warm
+    65536 in 0 of 17, warm 262144 in 0 of 20. Consistent with not-yet-optimized code boxing the
+    index arithmetic until TurboFan has the kernel; no probe isolated it. Either way a gate that
+    is clean after 2^18 warm ops fails early and intermittently. The fix is to gate at the
+    published warm-up (2^18), where the published numbers are taken, not to loosen the budget or
+    retry; the must-fail control (one `Float64Array(16)` per op) still scavenges.
+    *Source: benchmark/Disclosure.mjs (DEFAULT_WARM); test/Disclosure.test.mjs (A3);
+    CHANGELOG [Unreleased].*
 
 ---
 
@@ -367,7 +401,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     verdict parser read every test as `undefined`. Children now run with `NO_COLOR=1` and no
     `FORCE_COLOR`, and the parser strips ANSI. Reproduced 26/44 with `FORCE_COLOR=1`, 44/44 after,
     with and without it. Test-only.
-    *Source: cd75c7f; CHANGELOG [Unreleased] (Fixed).*
+    *Source: cd75c7f; CHANGELOG [1.5.2] (Fixed).*
 
 42. **Red first, and a shrink-only DEFERRED list.**
     1.4.0 shipped the new perf lanes with known-open cells in a shrink-only DEFERRED list (F6-F10,
@@ -383,7 +417,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     gate skips on any node but v26.8.2.
     Superseded 2026-11-17 by #61: LcgParity keeps the 4 parity tests; the bytecode gate moved to
     `test/LiteUtils.test.mjs`.
-    *Source: CHANGELOG [Unreleased]; a4a0d33.*
+    *Source: CHANGELOG [1.5.2]; a4a0d33.*
 
 44. **Fuzz against an oracle that shares nothing with the code.**
     EulerTourTree: contract + boundary + fuzz vs a BFS / adjacency oracle (4 kinds x int / frac,
@@ -448,7 +482,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     not pinned to v26.8.2. `test/LiteUtils.test.mjs` is now 19 tests. Report-only (ruling "Report-only
     script"): `npm run v8:code-size-diff -- <before> <after>` (code-size-diff, added in lite-utils 1.3.0;
     default `--fn _lcgNext`), not in `npm test` or `verify`, STATISTICAL / REPORTED.
-    *Source: test/LiteUtils.test.mjs; CHANGELOG [Unreleased].*
+    *Source: test/LiteUtils.test.mjs; CHANGELOG [1.5.3].*
 
 ---
 
@@ -464,7 +498,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     `witness`, `test:perf`, `test:perf:kinds`, `test:perf:noinline` and the speed A/B are run with
     `run --strict`; exit 75 / 76 / 2 means no verdict and the step stays PENDING (never re-run
     until green). The CHANGELOG states "Speed A/B: not run (busy host), PENDING" rather than a ratio.
-    *Source: .handoff/NEXT.md ("Next burst"); CHANGELOG [Unreleased].*
+    *Source: .handoff/NEXT.md ("Next burst"); CHANGELOG [1.5.3].*
 
 50. **Shared tooling is run from its home until it is released.**
     lite-utils scripts (`bytecode-budget.sh`, `inlining-budget-diff.sh`) are run from `../LiteUtils`,
@@ -502,18 +536,18 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     `process.config.variables.v8_enable_pointer_compression` = 0 on the host's Node v26.8.2, so the
     half-of-states-box claim is derived, not measured, and the non-inlined-`_lcgNext` cost on Chrome is
     unknown. Cold Ignition / Sparkplug and an exhausted caller budget are the only residual risk named.
-    *Source: .handoff/research/smi/FINDINGS.md (Verdict); CHANGELOG [Unreleased] (Fixed).*
+    *Source: .handoff/research/smi/FINDINGS.md (Verdict); CHANGELOG [1.5.2] (Fixed).*
 
 55. **The `_lcgNext` speed A/B is PENDING.**
     The 27 B body should keep TurboFan's NumberImul (one `madd` on arm64, seen in the t2 logs) but the
     median B/A against the A/A null has not run on a quiet host; the inlining diff (T3) and the
     `run --strict` witness / perf gates are queued for the next burst.
-    *Source: .handoff/NEXT.md ("Next burst"); CHANGELOG [Unreleased].*
+    *Source: .handoff/NEXT.md ("Next burst"); CHANGELOG [1.5.2].*
 
 56. **EulerTourTree parity lane is partial.**
     LcgParity compares ETT priorities after build but not `ett._seed` step by step through `link`
     (reviewer nit, still a FILLER).
-    *Source: .handoff/NEXT.md (FILLERS); CHANGELOG [Unreleased].*
+    *Source: .handoff/NEXT.md (FILLERS); CHANGELOG [1.5.2].*
 
 57. **The LcgParity bytecode gate pins node v26.8.2 only (Q-S3 open).**
     It skips on any other node and needs a re-pin when the host node moves; Q-S2 said nothing is

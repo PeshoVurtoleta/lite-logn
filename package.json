@@ -36,6 +36,7 @@
     "test:perf:burn": "node test/perf/Burners.mjs",
     "bench": "node benchmark/Bench.mjs",
     "bench:report": "node benchmark/Bench.mjs && node benchmark/Report.mjs",
+    "bench:disclose": "node --expose-gc benchmark/Disclosure.mjs",
     "demo": "node --expose-gc --test demo/Demo.test.mjs",
     "demo:serve": "node demo/serve.mjs",
     "verify": "npm test && npm run test:types && npm run torture && npm run witness && npm run test:perf && npm run test:perf:harness && npm run test:perf:kinds && npm run test:perf:noinline",

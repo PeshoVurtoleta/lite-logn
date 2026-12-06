@@ -1697,7 +1697,7 @@ projections for lite-logn's tuned code, not measurements of it.
 | C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (B = 8-16, linked leaves, private node pool). Reverses the RESEARCH section 4 B-tree exclusion for the in-memory case only; LSM stays out | **maintainer decision** (reverse the boundary) + ADR | large |
 | C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | ADR (loses O(1) `keyAt` / `select`) | small-medium |
 | C3 | `arity: 2 \| 4` option on `BinaryHeap` (maybe `MinMaxHeap`) | measure on the tuned code first | small |
-| C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none | small |
+| C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, unreleased (REPORTED; README "Beyond the gated window") | small |
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
 | C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | re-run `bench:report` after | tiny |
 
@@ -1742,3 +1742,36 @@ projections for lite-logn's tuned code, not measurements of it.
   90% absent keys).
 - 8-ary and wider heaps.
 - An "epoch" SparseTable: static RMQ, so nothing to invalidate.
+
+## LiteBisect adoption lead (note added 2026-11-12 from the LiteBisect orchestrator; a LEAD, not a plan)
+
+`@zakkster/lite-bisect` (../LiteBisect) ships per-type sorted-array search kernels for Float64Array,
+Float32Array, Uint32Array, Uint16Array and Int32Array, each called as `(a, lo, hi, x)` on a sub-range:
+lowerBound / upperBound in a branchless and a branchy form, lowerBoundHint (gallops from the previous
+answer; coherent query streams only), segment (upper - 1), nearest (tie -> lower index), and cold
+assertRange / assertSorted. Status: 1.0.0 NOT released yet (its P3: the STATISTICAL A/B and a week of
+green nightly CI come first). Inventory and plan: ../LiteBisect/ROADMAP.md sections 2 and 8 (P2 adoption).
+
+Sites here (LiteBisect inventory 2026-11-10; line numbers re-checked 2026-11-12):
+- SortedArray._lb (LogN.js:6499, loop 6502): lower bound on a Float64Array; FEEDS copyWithin (insert /
+  delete); 8 callers. Fit: lowerBoundBranchyF64 (a write-feeding site stays branchy).
+- MergeSortTree (LogN.js:7538 upper, 7558 lower): Float64Array runs, read-only. Fit:
+  upperBoundBranchlessF64 / lowerBoundBranchlessF64.
+- WaveletTree (LogN.js:7786 exact; 8170 / 8183 / 8196 lower / upper): Float64Array `_remap`, read-only.
+  Fit: the branchless F64 pair (exact = lower bound, then one compare).
+- Not candidates: WaveletTree `_select1` / `_select0` (LogN.js:7928 / 7946) are predicate searches over
+  rank, with no array to search.
+- Doc finding for the next LogN doc pass: LogN.js:7528 calls MergeSortTree's search a "Branch-free
+  lower-bound"; the loop is branchy and counts `<= x` (an upper bound). A one-line wording fix.
+- Priority: FIRST in LiteBisect's P2 order. The large static WaveletTree / MergeSortTree arrays are also
+  the trigger for LiteBisect R-13 (a read-only LUT index) and touch this ROADMAP's section 11
+  (cache-conscious track).
+
+Rules if this is ever picked up:
+- Adoption is this package's own reviewed change, with its own A/B that times the consumer, not the
+  search alone (LiteBisect LEDGER law 1). Start only after lite-bisect 1.0 is on npm.
+- Suite law: zero runtime deps. Using lite-bisect at runtime needs a maintainer decision first
+  (peerDependency, or a copied kernel pinned by sha); ask before adding it.
+- A site whose result feeds a write (splice / copyWithin) stays branchy unless measured: LiteBisect's
+  P3 A/B read branchless SLOWER there (PRELIMINARY: one Apple M4 Pro, claims review pending).
+- LiteBisect's speed evidence covers n <= 65,536 Float64 (powers of two); larger arrays are unmeasured.

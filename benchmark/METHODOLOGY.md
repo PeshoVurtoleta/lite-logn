@@ -93,6 +93,27 @@ across all benchmark / report / METHODOLOGY surfaces:
 - timing -- the O(log n) straight-line fit, the slope bands, and every constant-factor / throughput number are OBSERVED, so they read witness / empirical / we observe, and a timing claim hardened back to the reserved word is a BUG the doc gate catches.
 - cited -- a complexity fact attributed to the LITERATURE (Pugh 1990 for the skip list's EXPECTED O(log n) bound) is a CITATION, not a host measurement, so it too keeps the reserved word.
 
+## The disclosure curve (beyond the gated window)
+
+`benchmark/Disclosure.mjs` (`npm run bench:disclose`) times 8 op-rows from 2^14 to 1e7 with a fresh
+LCG index per op, because the gated witness kernels cycle a precomputed target set (1024 random targets, or for SplayTree a
+permutation of its n <= 2^17 resident keys) that stays cache-warm. Its tier is REPORTED (a
+measurement on a host, never a law); its numbers are in the timing class of "Three claim classes"
+above. It gates nothing and is not in `verify`.
+
+- Statistic: build outside the timer, a 2^18-op warm-up, K = 9 batches of B = 2^18 ops, cell = the
+  median of the 9 per-batch ns/op. The published value is the median of 3 process runs, with the
+  cross-run spread, (max - min) / median, stated beside it. xAnchor = median(n) / median(2^14).
+- Zero-GC check per cell: scavenges and major collections are counted over the timed batches only;
+  a cell with any is flagged and left out of the published table. The check runs at the published
+  warm-up of 2^18: with a shorter warm-up (512 or 4096 ops) scavenges occurred, consistent with
+  not-yet-optimized code boxing the index arithmetic (no probe isolated it), so a short-warm gate
+  flaked (LEDGER #63).
+- Fail closed: a cell whose estimated bytes exceed the cap (512 MiB) is skipped before allocating
+  and prints `cap`, never a number; a measured footprint that is not finite, or exceeds 1.1 x the
+  estimate, throws.
+- Claim class: every number here is a timing observation, so it reads "measured" / "observed".
+
 ## The statistics
 
 The shared `Harness.mjs` (bootstrap CI, Mann-Whitney U, uniform overhead-subtraction)

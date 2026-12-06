@@ -1033,6 +1033,8 @@ ships.
 - typeof-guard FIRST, before any coercion, at the door of every mutating op.
 - Zero allocation on every steady-state hot path (0 B/op), proven by
   `node --expose-gc test/torture.mjs`.
+- `npm run bench:disclose` (repo-only, not in verify, not shipped) prints a REPORTED random-access
+  curve, 2^14 -> 1e7, for 8 op-rows beyond their gated witness windows; see README "Beyond the gated window".
 
 ## Cross-package boundaries
 
