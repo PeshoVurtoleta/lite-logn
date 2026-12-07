@@ -30,7 +30,7 @@
 import { PerformanceObserver, constants } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import {
-    BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap,
+    BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap,
     SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D,
     SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree,
     LinkCutTree, EulerTourTree,
@@ -154,6 +154,10 @@ function fillFen2d(kind) { const side = 64; const f = new Fenwick2D(side, side);
 function fillPst(kind, fold) { const v = makeInputs(kind); const seed = new Float64Array(CAP); for (let i = 0; i < CAP; i++) seed[i] = v[i & INMASK]; return PersistentSegTree.build(seed, 4096, fold); }
 function fillHeap(Cls, kind, kd) { const h = new Cls(CAP, kd || 'min'); const v = makeInputs(kind); for (let i = 0; i < CAP; i++) h.push(i, v[i & INMASK]); return h; }
 function fillMinMax(kind) { const h = new MinMaxHeap(CAP); const v = makeInputs(kind); for (let i = 0; i < CAP; i++) h.push(i, v[i & INMASK]); return h; }
+// QuadHeap gets its OWN fill literal and is never routed through fillHeap(Cls, ...): that is the
+// BinaryHeap lanes' builder in the same child, and in the binheap / ni-binheap children BinaryHeap is the
+// only class its `new Cls` / `h.push` sites see. Same capacity, same 'min' kind, same fill loop.
+function fillQuadHeap(kind) { const h = new QuadHeap(CAP, 'min'); const v = makeInputs(kind); for (let i = 0; i < CAP; i++) h.push(i, v[i & INMASK]); return h; }
 function fillStaticSrc(kind) { const v = makeInputs(kind); const src = new Float64Array(CAP); for (let i = 0; i < CAP; i++) src[i] = v[i & INMASK]; return src; }
 function fillLct(kind, fold) { const t = new LinkCutTree(CAP, fold); const v = makeInputs(kind); for (let i = 0; i < CAP; i++) t.setValue(i, v[i & INMASK]); for (let i = 1; i < CAP; i++) t.link(i, i - 1); return t; }
 // EulerTourTree: a CAP-vertex CHAIN (link i -> i-1) so subtreeAggregate(v, v-1) and subtreeSize(v, v-1)
@@ -463,6 +467,27 @@ const RAW_LANES = [
       run: (t, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const v = 1 + (k & (MASK >> 1)); a += t.subtreeSize(v, v - 1); } sink[si & SINKMASK] = a; } },
     { id: 'ETT.hasEdge', io: 'zero', k: 0, group: 'ett', fold: 'sum', make: (k) => fillEtt(k, 'sum'),
       run: (t, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const v = 1 + (k & (MASK >> 1)); if (t.hasEdge(v, v - 1)) a += 1; } sink[si & SINKMASK] = a; } },
+
+    // ---- QuadHeap (v1.6.0; the standalone 4-ary preset of BinaryHeap, same surface) ----
+    // Seven lanes, each its OWN closure literal with the io and run body of its BinaryHeap lane and a
+    // `twin` naming that lane (Harness.test.mjs pins the mirror statically). Group 'binheap', so a lane and
+    // its twin are measured in the SAME child under the SAME Bcalib (the binheap, p30 and ni-binheap
+    // shards), and Kinds.test.mjs holds every twinned cell to twinVerdict() on top of its own budget.
+    // APPENDED at the end of the registry: every earlier lane keeps its position in its process.
+    { id: 'QuadHeap.push/pop', io: 'doubleIO', group: 'binheap', twin: 'BinaryHeap.push/pop', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const id = h.pop(); h.push(id, IN[k & INMASK]); a += id; } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.changeKey', io: 'doubleIO', group: 'binheap', twin: 'BinaryHeap.changeKey', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; h.changeKey(k & MASK, IN[k & INMASK]); a += (k & MASK); } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.topKey', io: 'doubleIO', group: 'binheap', twin: 'BinaryHeap.topKey', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const v = h.topKey(); a += (v === undefined ? 0 : v); } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.keyOf', io: 'doubleIO', group: 'binheap', twin: 'BinaryHeap.keyOf', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const v = h.keyOf(k & MASK); a += (v === undefined ? 0 : v); } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.peek', io: 'zero', group: 'binheap', twin: 'BinaryHeap.peek', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const v = h.peek(); a += (v === undefined ? 0 : v); } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.has', io: 'zero', group: 'binheap', twin: 'BinaryHeap.has', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; if (h.has(k & MASK)) a += 1; } sink[si & SINKMASK] = a; } },
+    { id: 'QuadHeap.remove', io: 'doubleIO', group: 'binheap', twin: 'BinaryHeap.remove', make: (k) => fillQuadHeap(k),
+      run: (h, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const id = k & MASK; if (h.remove(id)) h.push(id, IN[k & INMASK]); a += id; } sink[si & SINKMASK] = a; } },
 ];
 
 // v1.4.0 API lanes exist ONLY when the runtime has the method (they auto-skip when the gate is run
@@ -506,6 +531,10 @@ export const ZERO_BUDGET = 2;
 const SIG = {
     'BinaryHeap.push/pop': [1, 'none'], 'BinaryHeap.changeKey': [1, 'none'], 'BinaryHeap.topKey': [0, 'min'],
     'BinaryHeap.keyOf': [0, 'idv'], 'BinaryHeap.peek': [0, 'none'], 'BinaryHeap.has': [0, 'none'], 'BinaryHeap.remove': [1, 'none'],
+    // QuadHeap: the BinaryHeap rows, value for value (Harness.test.mjs asserts lane == twin). An explicit
+    // 'QuadHeap.has' row is required: without it sigOf() falls through to the ordered-map MAP_SIG.has.
+    'QuadHeap.push/pop': [1, 'none'], 'QuadHeap.changeKey': [1, 'none'], 'QuadHeap.topKey': [0, 'min'],
+    'QuadHeap.keyOf': [0, 'idv'], 'QuadHeap.peek': [0, 'none'], 'QuadHeap.has': [0, 'none'], 'QuadHeap.remove': [1, 'none'],
     'Fenwick.set': [1, 'none'], 'Fenwick.update': [1, 'none'], 'Fenwick.prefix': [0, 'sum'], 'Fenwick.rangeSum': [0, 'sum'], 'Fenwick.at': [0, 'idv'],
     // setFrom: value read from a buffer INSIDE -> no double crosses (da=0), returns `this` (none) -> ZERO.
     'Fenwick.setFrom': [0, 'none'], 'SegmentTree.setFrom': [0, 'none'],
@@ -549,6 +578,9 @@ function sigOf(lane) {
     if (op === 'valueAt') return [0, 'none'];
     throw new Error('[Kinds] no S7k signature for lane ' + lane.id);
 }
+// A COPY of a lane's [da, ret] signature (throws, like sigOf, when the lane has none). Read-only door
+// for Harness.test.mjs's static twin parity check; the table itself stays private.
+export function laneSig(lane) { const s = sigOf(lane); return [s[0], s[1]]; }
 function argNonSmi(kind) { return kind === 'frac' || kind === 'p31' || kind === 'n31' || kind === 'p53'; }
 function retNonSmi(ret, kind) {
     switch (ret) {
@@ -583,6 +615,18 @@ export function laneK(lane, kind, isNoinline) {
 // pass on a k=0 path). Every clean k=0 cell reads 0, so ZERO=2 costs nothing.
 export function budgetK(k, B1) { return k === 0 ? ZERO_BUDGET : Math.floor((k + 0.5) * B1); }
 
+// --- twin rule (v1.6.0) -------------------------------------------------------
+// A lane that declares `twin: '<lane id>'` is ALSO held to its twin's reading for the same kind in the
+// same child: scav <= twinScav + ZERO_BUDGET. The k-budget alone cannot see a preset that boxes more
+// than the class it mirrors while both stay inside one k (budgetK(1, 12) = 18 admits a reading of 18
+// beside a twin at 12; the twin rule does not). PURE, and it FAILS CLOSED: a reading that is not a
+// finite number -- a missing twin row arrives as undefined -- is never a pass.
+export function twinVerdict(scav, twinScav) {
+    if (typeof scav !== 'number' || typeof twinScav !== 'number') return false;
+    if (!Number.isFinite(scav) || !Number.isFinite(twinScav)) return false;
+    return scav <= twinScav + ZERO_BUDGET;
+}
+
 // BOUNDARY (nit a): the DEFAULT normal-shard budget is ZERO. A lane earns the k-budget in
 // the normal shard ONLY by appearing here (it boxes a legitimate boundary amount even in
 // a normal process); everything else -- including any NEW lane -- is gated at ZERO, so a
@@ -592,6 +636,9 @@ export function budgetK(k, B1) { return k === 0 ? ZERO_BUDGET : Math.floor((k + 
 // Membership is the set of lanes observed to box (> 0) in the 1.3.0 normal shards.
 export const BOUNDARY = new Set([
     'BinaryHeap.topKey', 'BinaryHeap.keyOf',
+    // QuadHeap.topKey / keyOf return `number | undefined` exactly as their twins do (LEDGER #20): the
+    // same budgeted boundary. No other QuadHeap lane is here -- the rest are gated at ZERO.
+    'QuadHeap.topKey', 'QuadHeap.keyOf',
     // Fenwick.search is NOT in BOUNDARY: the tiny stage-slot-and-delegate body inlines in a normal
     // process (reads 0, gated at ZERO), and its one target arg boxes only under ni- (k=1, argKindless,
     // handled by laneK for the ni- shard). searchFrom is 0 in both shards (reads the target inside).

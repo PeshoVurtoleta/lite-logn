@@ -90,4 +90,26 @@ export default function inject(ctx) {
         DEFERRED.set('Inj.deferRed|frac|inj-defer', 'FX');
         DEFERRED.set('Inj.deferGreen|frac|inj-defer', 'FX');
     }
+
+    // ---- shard inj-twin: the twin rule, per row (Kinds.test.mjs) -------------------
+    //   Inj.twinZero  -- 0 box, k0                              -> the low twin
+    //   Inj.twinBase  -- 1 box, BOUNDARY k1                     -> the equal twin
+    //   Inj.twinSame  -- 1 box, BOUNDARY k1, twin Inj.twinBase  -> budget GREEN, twin test PASS  (l, control)
+    //   Inj.twinOver  -- 1 box, BOUNDARY k1, twin Inj.twinZero  -> budget GREEN, twin test FAIL  (l)
+    //   Inj.twinGhost -- 0 box, twin = an unregistered lane id  -> twin test FAIL, closed        (l)
+    //   Inj.twinNoRow -- 0 box [frac], twin Inj.twinInt runs [int] only -> twin test FAIL, closed (l)
+    LANES.push(
+        lane('Inj.twinZero', 'inj-twin', box0),
+        lane('Inj.twinBase', 'inj-twin', box1),
+        { ...lane('Inj.twinSame', 'inj-twin', box1), twin: 'Inj.twinBase' },
+        { ...lane('Inj.twinOver', 'inj-twin', box1), twin: 'Inj.twinZero' },
+        { ...lane('Inj.twinGhost', 'inj-twin', box0), twin: 'Inj.nope' },
+        { ...lane('Inj.twinInt', 'inj-twin', box0), kinds: ['int'] },
+        { ...lane('Inj.twinNoRow', 'inj-twin', box0), twin: 'Inj.twinInt' },
+    );
+    SIG['Inj.twinBase'] = [1, 'none'];
+    SIG['Inj.twinSame'] = [1, 'none'];
+    SIG['Inj.twinOver'] = [1, 'none'];
+    BOUNDARY.add('Inj.twinBase'); BOUNDARY.add('Inj.twinSame'); BOUNDARY.add('Inj.twinOver');
+    SHARDS['inj-twin'] = { groups: ['inj-twin'], flags: MEASURE_FLAGS.slice() };
 }

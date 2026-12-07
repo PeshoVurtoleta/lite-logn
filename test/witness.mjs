@@ -38,7 +38,7 @@
  * an OFFLINE proof tool, never a hot-path dependency.
  */
 
-import { BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
 import { fileURLToPath } from 'node:url';
 
 // --- least-squares fit: y = intercept + slope * x --------------------------
@@ -878,6 +878,32 @@ function measureFoil(n) {
         elapsed += nowNs() - t0;
         count += n;
     }
+    return elapsed / count;
+}
+
+// QuadHeap POP kernel: measurePop above, token for token, with QuadHeap in place of
+// BinaryHeap -- same seed, reps, key stream, Floyd build outside the timed window and
+// timing bracket. An OWN function literal: it shares no call site with measurePop, so
+// measurePop's BinaryHeap sites stay monomorphic. The only helpers the two have in
+// common are the class-free ones measurePop already calls: nowNs() and mulberry32().
+// NOT a MEMBERS row yet (unreferenced in this file): test/tools/WitnessCalib.mjs
+// calibrates its slope band first (decisions/0004-witness-band.md).
+function measureQuadPop(n) {
+    const reps = Math.max(4, Math.ceil(4e6 / n));
+    const ids = new Uint32Array(n);
+    const keys = new Float64Array(n);
+    const rnd = mulberry32(0x1234 ^ n);
+    for (let i = 0; i < n; i++) { ids[i] = i; keys[i] = rnd(); }
+    { const h = QuadHeap.build('min', ids, keys, n); while (h.size > 0) h.pop(); } // warm
+    let elapsed = 0, count = 0, sink = 0;
+    for (let r = 0; r < reps; r++) {
+        const h = QuadHeap.build('min', ids, keys, n);
+        const t0 = nowNs();
+        while (h.size > 0) sink += h.pop();
+        elapsed += nowNs() - t0;
+        count += n;
+    }
+    if (sink < 0) throw new Error('unreachable'); // keep sink live
     return elapsed / count;
 }
 
@@ -3058,3 +3084,7 @@ async function main() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     main();
 }
+
+// EXPORTED (additive, no behavior change) for test/tools/WitnessCalib.mjs, the band
+// calibration tool: it must run the SAME kernels and sweeps this gate runs, never a copy.
+export { measurePop, measureQuadPop, measureFoil, POP_SWEEP, FOIL_SWEEP };

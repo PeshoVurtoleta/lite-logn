@@ -28,7 +28,7 @@ import {
     prng, median, warm, gcNow, percentile, collect, DEFAULT_SEED,
 } from './Harness.mjs';
 import {
-    NA, SUBJECTS, OP_ROWS, baselineFor, counterFoilFor, supportsKeyType, supportsWorkload,
+    NA, SUBJECTS, OP_ROWS, rowOwner, baselineFor, counterFoilFor, supportsKeyType, supportsWorkload,
     CLEAR_WITNESS,
 } from './Matrix.mjs';
 
@@ -44,8 +44,7 @@ function nowNs() { return Number(process.hrtime.bigint()); }
 
 // ===========================================================================
 // The FOILS registry: op-row -> foil, DELEGATED to the frozen witness registry.
-// 7 gated op-rows (BinaryHeap.pop, Fenwick.update/prefix, SegmentTree.update/query,
-// SkipList.get/set) + the SkipList counter-foil (a native Map: O(1) but ORDER-BLIND).
+// The gated op-rows (Matrix.OP_ROWS) + the SkipList counter-foil (a native Map: O(1) but ORDER-BLIND).
 // The gated rows carry the SHIPPED kernels (run/foil), per-op sweeps and slope bands.
 // ===========================================================================
 
@@ -58,7 +57,7 @@ FOILS['SkipList.counter'] = {
     foilName: 'Map (O(1) get/set, but no successor/predecessor/range)',
 };
 
-/** Sanity: the 7 gated op-rows the matrix declares are exactly the ones the witness ships. */
+/** Sanity: the gated op-rows the matrix declares are exactly the ones the witness ships. */
 export function foilRowKeys() {
     return OP_ROWS.filter((k) => FOILS[k] && FOILS[k].kind !== 'counter-foil');
 }
@@ -554,9 +553,9 @@ export function makeSubject(member, n) {
     throw new Error('[bench] unhandled member: ' + member);
 }
 
-/** The member's gated op-row names (from OP_ROWS). */
+/** The member's gated op-row keys (from OP_ROWS), by owner: a preset's rows belong to its member. */
 function opsOf(member) {
-    return OP_ROWS.filter((k) => k.slice(0, k.indexOf('.')) === member).map((k) => k.slice(k.indexOf('.') + 1));
+    return OP_ROWS.filter((k) => rowOwner(k) === member);
 }
 
 // ===========================================================================
@@ -607,7 +606,7 @@ export function D1(member, opts = {}) {
     // skips it (opts.foil === false) and verifies the foil leaves the line via the
     // full `npm run bench` + the witness gate instead. Default: compute the foil.
     const withFoil = opts.foil !== false;
-    const rows = WITNESS_MEMBERS.filter((m) => m.name === member);
+    const rows = WITNESS_MEMBERS.filter((m) => rowOwner(m.name + '.' + m.op) === member);
     if (rows.length === 0) throw new Error('[bench] no witness op-rows for ' + member);
 
     const check = [];
@@ -634,7 +633,7 @@ export function D1(member, opts = {}) {
 
         const onLine = fit.r2 >= m.r2Floor && fit.slope >= m.slopeLo && fit.slope <= m.slopeHi;
         ops.push({
-            op: m.op, foilName: m.foilName,
+            row: m.name + '.' + m.op, op: m.op, foilName: m.foilName,
             r2: fit.r2, slope: fit.slope, intercept: fit.intercept,
             foilR2, foilSlope,
             r2Floor: m.r2Floor, slopeLo: m.slopeLo, slopeHi: m.slopeHi,
@@ -1379,7 +1378,7 @@ export async function D5(member, opts = {}) {
 // ===========================================================================
 // D6 -- GC pressure + allocation-rate CURVE over n = 1e3..1e6, PER OP-ROW. Extends
 // the standing 0 B/op gate into a measured curve for each of the member's gated
-// op-rows (7 kernels across the four members). Allocation bytes/op and GC pause are
+// op-rows. Allocation bytes/op and GC pause are
 // NOT in _check (0 is the correct answer for a zero-GC library); throughput + op
 // counts are.
 // ===========================================================================
@@ -1421,11 +1420,12 @@ export async function D6(member, opts = {}) {
     // be charged to the kernel. This is measurement QUALITY only, NOT a widened budget:
     // the precise 0 B/op proof stays node --expose-gc test/torture.mjs (lite-gc-profiler).
     const PASSES = opts.passes ?? 5;
-    for (const opName of opsOf(member)) {
+    for (const row of opsOf(member)) {
+        const opName = row.slice(row.indexOf('.') + 1);
         const points = [];
         for (const raw of sizes) {
             const n = raw | 0;
-            const built = makeOpKernel(member, opName, n);
+            const built = makeOpKernel(row.slice(0, row.indexOf('.')), opName, n);
             const op = built.op;
             warm(op, Math.min(1e5, ops));
 
@@ -1463,7 +1463,7 @@ export async function D6(member, opts = {}) {
             });
             check.push(opsPerMs, ops);
         }
-        perOp.push({ op: opName, points, zeroAlloc: points.every((p) => p.bytesPerOp === 0) });
+        perOp.push({ row, op: opName, points, zeroAlloc: points.every((p) => p.bytesPerOp === 0) });
     }
 
     return {

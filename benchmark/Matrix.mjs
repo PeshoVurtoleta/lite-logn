@@ -26,7 +26,7 @@ export const NA = 'n/a';
 /** The twenty shipped members, in build order. */
 export const SUBJECTS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'MergeSortTree', 'WaveletTree', 'CartesianTree', 'LinkCutTree', 'EulerTourTree'];
 
-/** The twenty-five gated D1 witness op-rows (member.op), in build order. */
+/** The gated D1 witness op-rows (row key `Name.op`), in build order. */
 export const OP_ROWS = [
     'BinaryHeap.pop',
     'Fenwick.update', 'Fenwick.prefix',
@@ -49,6 +49,28 @@ export const OP_ROWS = [
     'LinkCutTree.pathAggregate',
     'EulerTourTree.subtreeAggregate',
 ];
+
+/**
+ * Presets: a gated op-row may be named for a PRESET of a member rather than the member itself.
+ * A preset is NOT a subject (SUBJECTS and cells() never list it); it is owned by the member it
+ * presets. QuadHeap is a 4-ary preset of BinaryHeap.
+ */
+export const PRESET_OF = Object.freeze({ QuadHeap: 'BinaryHeap' });
+
+/**
+ * The SUBJECT that owns a row key `Name.op`: `Name` when Name is a subject, `PRESET_OF[Name]`
+ * when Name is a preset. Fails closed: a non-string, a key with no dot or an empty part, or an
+ * unknown Name throws (own-property lookup, so `constructor.pop` and `__proto__.pop` throw).
+ */
+export function rowOwner(row) {
+    if (typeof row !== 'string') throw new Error('[bench] malformed row key (not a string): ' + String(row));
+    const dot = row.indexOf('.');
+    if (dot <= 0 || dot === row.length - 1) throw new Error('[bench] malformed row key: ' + row);
+    const name = row.slice(0, dot);
+    if (SUBJECTS.includes(name)) return name;
+    if (Object.prototype.hasOwnProperty.call(PRESET_OF, name)) return PRESET_OF[name];
+    throw new Error('[bench] unknown row owner: ' + row);
+}
 
 /** The eight measurement dimensions. */
 export const DIMENSIONS = ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'];
@@ -428,7 +450,7 @@ export const OLOGN_AMORTIZED = 'O(log n) amortized';
 export const OLOGN2_WORST = 'O(log^2 n) worst-case';
 
 /**
- * The per-op honesty table, keyed `member.op`. Covers the 12 gated witness op-rows
+ * The per-op honesty table, keyed `member.op`. Covers the gated witness op-rows
  * (Matrix.OP_ROWS) PLUS the four non-gated-but-honest ops the family surface exposes
  * (BinaryHeap.push climbs the same sift as pop; SkipList.delete descends the same
  * randomized tower as get/set; Treap.set/delete rotate/rewire the same randomized

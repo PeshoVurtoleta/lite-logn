@@ -20,7 +20,7 @@
  */
 
 import { zgcSuite } from '@zakkster/lite-perf-gate';
-import { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../../LogN.js';
+import { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap } from '../../LogN.js';
 
 const CAP = 1 << 14;        // heap capacity 16384
 const MASK = CAP - 1;       // power-of-2 mask: id & MASK is always in [0, CAP)
@@ -103,6 +103,71 @@ const changeKeyChurn = {
 const readMix = {
     name: 'BinaryHeap peek/topKey/keyOf/has',
     setup() { return { heap: fill(), acc: 0 }; },
+    hot(s, n) {
+        const h = s.heap;
+        let acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            const id = i & MASK;
+            acc = (acc + h.peek() + h.topKey() + h.keyOf(id) + (h.has(id) ? 1 : 0)) | 0;
+        }
+        s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: grows(s) }; },
+};
+
+/** A QuadHeap prefilled to capacity: ids 0..CAP-1 all resident, integer keys. */
+function fillQuad() {
+    const h = new QuadHeap(CAP, 'min');
+    for (let i = 0; i < CAP; i++) h.push(i, (i * 2654435761) & 0xffff);
+    return h;
+}
+
+/**
+ * QuadHeap push/pop churn at steady capacity: the heap starts FULL, each op pops
+ * the extremum then pushes that same id back with a fresh integer key. Zero-alloc.
+ */
+const quadPushPopChurn = {
+    name: 'QuadHeap push/pop churn',
+    setup() { return { heap: fillQuad(), tick: 0 }; },
+    hot(s, n) {
+        const h = s.heap;
+        let t = s.tick | 0;
+        for (let i = 0; i < n; i++) {
+            const id = h.pop();
+            h.push(id, IN_A[t & IN_MASK]);
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0;
+    },
+    statsOf(s) { return { grows: grows(s) }; },
+};
+
+/**
+ * QuadHeap changeKey churn: a full heap, each op reprioritizes a resident id
+ * (cycling through 0..CAP-1) to a fresh integer key. Zero-alloc.
+ */
+const quadChangeKeyChurn = {
+    name: 'QuadHeap changeKey churn',
+    setup() { return { heap: fillQuad(), tick: 0 }; },
+    hot(s, n) {
+        const h = s.heap;
+        let t = s.tick | 0;
+        for (let i = 0; i < n; i++) {
+            h.changeKey(t & MASK, IN_B[t & IN_MASK]);
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0;
+    },
+    statsOf(s) { return { grows: grows(s) }; },
+};
+
+/**
+ * QuadHeap read mix: peek / topKey / keyOf / has over a full heap, folded into
+ * an int32 accumulator. All O(1), no allocation.
+ */
+const quadReadMix = {
+    name: 'QuadHeap peek/topKey/keyOf/has',
+    setup() { return { heap: fillQuad(), acc: 0 }; },
     hot(s, n) {
         const h = s.heap;
         let acc = s.acc | 0;
@@ -1888,6 +1953,7 @@ zgcSuite({
         wtAccessChurn, wtRankChurn, wtSelectChurn, wtQuantileChurn, wtRangeCountChurn,
         ctRangeMinIndexChurn, ctRangeMinChurn, ctTopologyChurn,
         lctPathAggChurn, lctLinkCutChurn, lctEvertChurn,
-        ettSubtreeAggChurn, ettCutLinkChurn, ettConnectedChurn].map(chunked),
+        ettSubtreeAggChurn, ettCutLinkChurn, ettConnectedChurn,
+        quadPushPopChurn, quadChangeKeyChurn, quadReadMix].map(chunked),
     mustFail: [chunked(teethOneBoxAlloc)],
 });

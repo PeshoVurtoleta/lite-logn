@@ -15,8 +15,8 @@
  *      0x9e3779b1 produce BYTE-IDENTICAL trace hashes -- a pure function of the seed
  *      (the repo's Numerical Recipes LCG).
  *
- *   3. STRUCTURE. D1 emits exactly the 7 gated witness op-rows; the FOILS registry
- *      carries those 7 + the SkipList counter-foil; the matrix is 4 x 8 = 32 cells.
+ *   3. STRUCTURE. D1 emits exactly the gated witness op-rows (Matrix.OP_ROWS); the FOILS
+ *      registry carries those + the SkipList counter-foil; the matrix is SUBJECTS x DIMENSIONS.
  *
  * Runs in-process at SMALL sizes; D1 skips the O(n^2) foil here (opts.foil=false) and
  * defers the "foil leaves the line" proof to `npm run bench` + the witness gate. The
@@ -31,7 +31,7 @@ import {
     memberBytes, theoreticalMinPerLive, makeSubject, makeOpKernel, churnNs, FOILS, foilRowKeys,
 } from '../benchmark/Dimensions.mjs';
 import {
-    SUBJECTS, OP_ROWS, DIMENSIONS, NA, RATIONALE, counterFoilFor, cells,
+    SUBJECTS, OP_ROWS, DIMENSIONS, NA, RATIONALE, counterFoilFor, cells, PRESET_OF, rowOwner,
 } from '../benchmark/Matrix.mjs';
 import {
     stats, bootstrapCI, mannWhitney, subtractOverhead, calibrateOverheadNs, median,
@@ -158,6 +158,7 @@ for (const member of SUBJECTS) {
     test('D6: ' + member + ' carries a per-op-row alloc curve (zeroAlloc + throughput points)', async () => {
         const r = await D6(member, OPTS.D6);
         assert.equal(r.perOp.length, OPS_PER_MEMBER[member], member + ' D6 op-row count');
+        assert.deepEqual(r.perOp.map((o) => o.row), OP_ROWS.filter((k) => rowOwner(k) === member), member + ' D6 row keys');
         for (const o of r.perOp) {
             assert.ok(o.points.length > 0, member + '.' + o.op + ' must carry sweep points');
             for (const p of o.points) {
@@ -184,10 +185,86 @@ test('structure: D1 emits exactly the 25 gated witness op-rows across the 20 mem
     for (const m of SUBJECTS) {
         const r = D1(m, OPTS.D1);
         total += r.ops.length;
-        for (const o of r.ops) rowKeys.push(m + '.' + o.op);
+        for (const o of r.ops) rowKeys.push(o.row);
     }
     assert.equal(total, 25, 'D1 must emit exactly 25 gated op-rows');
     assert.deepEqual(rowKeys, OP_ROWS, 'the emitted op-rows must equal Matrix.OP_ROWS');
+});
+
+test('structure: every emitted D1 row key is unique and the union equals OP_ROWS exactly', () => {
+    const seen = new Set();
+    for (const m of SUBJECTS) {
+        for (const o of D1(m, OPTS.D1).ops) {
+            assert.equal(typeof o.row, 'string', m + ' op ' + o.op + ' must carry a row key');
+            assert.equal(o.row.slice(o.row.indexOf('.') + 1), o.op, 'row key ends in its op');
+            assert.ok(!seen.has(o.row), 'row key ' + o.row + ' emitted twice');
+            seen.add(o.row);
+        }
+    }
+    assert.equal(seen.size, OP_ROWS.length);
+    assert.deepEqual([...seen].sort(), [...OP_ROWS].sort(), 'union of emitted rows equals OP_ROWS');
+});
+
+test('structure: rowOwner / PRESET_OF -- presets belong to a member, never a subject; fail closed', () => {
+    for (const k of OP_ROWS) assert.ok(SUBJECTS.includes(rowOwner(k)), k + ' owner must be a subject');
+    assert.equal(rowOwner('BinaryHeap.pop'), 'BinaryHeap');
+    assert.equal(rowOwner('QuadHeap.pop'), 'BinaryHeap', 'QuadHeap is a preset of BinaryHeap');
+    assert.ok(Object.isFrozen(PRESET_OF));
+    for (const [k, v] of Object.entries(PRESET_OF)) {
+        assert.ok(SUBJECTS.includes(v), 'PRESET_OF value ' + v + ' must be a subject');
+        assert.ok(!SUBJECTS.includes(k), 'preset ' + k + ' must not be a subject');
+    }
+    assert.equal(PRESET_OF.QuadHeap, 'BinaryHeap');
+    assert.equal(SUBJECTS.length, 20);
+    for (const bad of ['Nope.pop', 'constructor.pop', '__proto__.pop', 'toString.pop', 'BinaryHeap', 'BinaryHeap.', '.pop', '', '.',
+        undefined, null, 7, {}, ['BinaryHeap.pop']]) {
+        assert.throws(() => rowOwner(bad), /\[bench\]/, 'rowOwner must throw for ' + String(bad));
+    }
+});
+
+test('D1 for a preset name used as a SUBJECT throws, like any non-member', () => {
+    assert.throws(() => D1('QuadHeap', OPTS.D1), /unhandled member/);
+    assert.throws(() => D1('Nope', OPTS.D1), /unhandled member/);
+});
+
+test('report: row labels printed from o.row equal member.op for every OP_ROWS key (D1 and D6)', () => {
+    // Minimal cells for the dimensions this test does not inspect (renderHtml reads every dimension).
+    const other = {
+        D2: { points: [{ ops: 1000, nsPerOp: 1 }, { ops: 2000, nsPerOp: 1 }], drift: 1 },
+        D3: { bytesPerLive: 8, theoreticalMinPerLive: 8, peakBackingBytes: 1024, overheadRatio: 1, loadFactorCurve: [{ overheadRatio: 1, loadFactor: 0.25, bytesPerLive: 8 }], heapAfterClearKB: 0 },
+        D4: { strideSweep: [{ workingSet: 1000, nsPerElem: 1 }], denseNsPerOp: 1, randomNsPerOp: 1, gap: 1 },
+        D5: { single: { min: 100, gzip: 50 }, all: { min: 1000, gzip: 500 }, ratio: 0.1, underForty: true },
+        D7: { keyTypes: { int: 1, string: 'n/a', object: 'n/a' }, loadFactors: [{ nsPerOp: 1 }], nearFullNs: 1, insertionOrder: 'n/a' },
+        D8: { churn: { nsPerOp: 1 }, ordered: 'n/a' },
+    };
+    const mk = (withRow, rowFor = (k) => k) => {
+        const results = {};
+        for (const m of SUBJECTS) {
+            for (const d of ['D2', 'D3', 'D4', 'D5', 'D7', 'D8']) results[m + '/' + d] = other[d];
+            const mine = OP_ROWS.filter((k) => rowOwner(k) === m);
+            const tag = (k) => { const o = { op: k.slice(k.indexOf('.') + 1) }; if (withRow) o.row = rowFor(k); return o; };
+            results[m + '/D1'] = {
+                ops: mine.map((k) => Object.assign(tag(k), { r2: 0.99, slope: 5, slopeLo: 1, slopeHi: 10, onLine: true, foilR2: 0.4, foilOff: true, foilName: 'foil' })),
+                counterFoil: 'n/a',
+            };
+            results[m + '/D6'] = { perOp: mine.map((k) => Object.assign(tag(k), { zeroAlloc: true, points: [{ opsPerMs: 1 }] })) };
+        }
+        return renderHtml({
+            meta: { seed: 1, node: 'v', arch: 'a', platform: 'p', date: 'd' },
+            subjects: SUBJECTS, dimensions: DIMENSIONS, results,
+            clearWitness: { members: [], results: {} }, clearWitnessExcluded: {}, opClass: {},
+        });
+    };
+    const withRow = mk(true);
+    for (const k of OP_ROWS) assert.ok(withRow.includes('<td>' + k + '</td>'), 'label ' + k + ' must be printed');
+    assert.throws(() => mk(false), /no row key/, 'a payload without row keys must fail closed, never print a guessed label');
+    // Teeth: a row key that differs from member + op (a preset row) must print as o.row, not member.op.
+    const quad = mk(true, (k) => (k === 'BinaryHeap.pop' ? 'QuadHeap.pop' : k));
+    // Occurrences: one D1 + one D6 table cell per row printed as QuadHeap.pop (the renamed BinaryHeap.pop row, plus any
+    // real QuadHeap.pop row the payload already carries).
+    const quadRows = OP_ROWS.filter((k) => k === 'BinaryHeap.pop' || k === 'QuadHeap.pop').length;
+    assert.equal(quad.split('<td>QuadHeap.pop</td>').length - 1, 2 * quadRows, 'QuadHeap.pop printed in the D1 and D6 tables');
+    assert.ok(!quad.includes('<td>BinaryHeap.pop</td>'), 'the member.op label must not be printed when row differs');
 });
 
 test('structure: the FOILS registry is the 25 gated rows + the SkipList counter-foil; cells() is 20 x 8 = 160', () => {
@@ -214,7 +291,7 @@ test('D1 foil path (exercised once, cheaply): the O(n) foil LEAVES the log line'
 // TYPES -- it never checked the foil actually DEPARTS the log line. A foil silently
 // pointed at the real O(log n) op (or any accidentally-logarithmic substitute) would
 // still pass it. This is the genuine, non-vacuous departure check, across every one
-// of the 7 gated op-rows, not just BinaryHeap.pop. points MUST be >= 5: a fit through
+// of the gated op-rows, not just BinaryHeap.pop. points MUST be >= 5: a fit through
 // only 2 or 3 points is nearly-always R^2 ~ 1 regardless of the underlying shape (a
 // line is trivially perfectly determined by too few points), which would make this
 // assertion vacuously pass on ANY foil, defeating the whole point of the check.
@@ -627,9 +704,10 @@ test('#4 doc gate: 0 timing-class "prove*" in METHODOLOGY/Report; the alloc clai
 
 test('#5 report: D6 + D8 render ADJACENT to the O(log n) witness plot; clear + per-op witnesses sit with them', () => {
     const opsFor = (m) => OP_ROWS.filter((k) => k.slice(0, k.indexOf('.')) === m).map((k) => k.slice(k.indexOf('.') + 1));
+    const rowsFor = (m) => OP_ROWS.filter((k) => k.slice(0, k.indexOf('.')) === m);
     const fakeCell = (m, dim) => {
         if (dim === 'D1') {
-            const ops = opsFor(m).map((op) => ({ op, r2: 0.99, slope: 5, slopeLo: 1, slopeHi: 10, onLine: true, foilR2: 0.4, foilOff: true, foilName: 'O(n) foil' }));
+            const ops = rowsFor(m).map((row) => ({ row, op: row.slice(row.indexOf('.') + 1), r2: 0.99, slope: 5, slopeLo: 1, slopeHi: 10, onLine: true, foilR2: 0.4, foilOff: true, foilName: 'O(n) foil' }));
             const cell = { ops };
             if (m === 'SkipList') { cell.counterFoil = { name: 'Map', getNsPerOp: 1, cannotAnswer: ['successor', 'predecessor', 'rangeIter'] }; cell.maxSingleOp = 9; }
             else cell.counterFoil = 'n/a';
@@ -639,7 +717,7 @@ test('#5 report: D6 + D8 render ADJACENT to the O(log n) witness plot; clear + p
         if (dim === 'D3') return { bytesPerLive: 8, theoreticalMinPerLive: 8, peakBackingBytes: 1024, overheadRatio: 1, loadFactorCurve: [{ overheadRatio: 1, loadFactor: 0.25, bytesPerLive: 8 }], heapAfterClearKB: 0 };
         if (dim === 'D4') return { strideSweep: [{ workingSet: 1000, nsPerElem: 1 }], denseNsPerOp: 1, randomNsPerOp: 1, gap: 1 };
         if (dim === 'D5') return { single: { min: 100, gzip: 50 }, all: { min: 1000, gzip: 500 }, ratio: 0.1, underForty: true };
-        if (dim === 'D6') return { perOp: opsFor(m).map((op) => ({ op, zeroAlloc: true, points: [{ opsPerMs: 1 }] })) };
+        if (dim === 'D6') return { perOp: rowsFor(m).map((row) => ({ row, op: row.slice(row.indexOf('.') + 1), zeroAlloc: true, points: [{ opsPerMs: 1 }] })) };
         if (dim === 'D7') return { keyTypes: { int: 1, string: 'n/a', object: 'n/a' }, loadFactors: [{ nsPerOp: 1 }], nearFullNs: 1, insertionOrder: 'n/a' };
         return { churn: { nsPerOp: 1 }, ordered: 'n/a' }; // D8
     };

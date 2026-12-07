@@ -23,6 +23,12 @@ const PALETTE = ['#2563eb', '#dc2626', '#059669', '#d97706', '#7c3aed', '#0891b2
 function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+// The printed row label: the op object's `row` key. Strict: a result without a `row` string (for
+// example a results.json written before the field existed) is an error, never a guessed label.
+function rowOf(member, o) {
+    if (typeof o.row !== 'string') throw new Error('[bench] op result has no row key: ' + member + '.' + String(o.op));
+    return o.row;
+}
 function num(x) {
     if (typeof x !== 'number' || !isFinite(x)) return String(x);
     if (x === 0) return '0';
@@ -191,7 +197,7 @@ export function renderHtml(payload) {
     // D1 -- the O(log n) Witness fit (per gated op-row).
     {
         const rowKeys = [];
-        for (const m of subjects) for (const o of get(m, 'D1').ops) rowKeys.push(m + '.' + o.op);
+        for (const m of subjects) for (const o of get(m, 'D1').ops) rowKeys.push(rowOf(m, o));
         const slopes = [];
         for (const m of subjects) for (const o of get(m, 'D1').ops) slopes.push(o.slope);
         const chart = renderSvg({
@@ -202,7 +208,7 @@ export function renderHtml(payload) {
         const rows = [];
         for (const m of subjects) {
             for (const o of get(m, 'D1').ops) {
-                rows.push([m + '.' + o.op, o.r2.toFixed(4), num(o.slope),
+                rows.push([rowOf(m, o), o.r2.toFixed(4), num(o.slope),
                     '[' + num(o.slopeLo) + ', ' + num(o.slopeHi) + ']', o.onLine ? 'ON-LINE' : 'off',
                     o.foilR2.toFixed(4), o.foilOff ? 'off-line' : 'ON!', o.foilName]);
             }
@@ -308,11 +314,11 @@ export function renderHtml(payload) {
             const r = get(m, 'D6');
             for (const o of r.perOp) {
                 const tputs = o.points.map((p) => num(p.opsPerMs)).join(' / ');
-                rows.push([m + '.' + o.op, String(o.zeroAlloc), tputs]);
+                rows.push([rowOf(m, o), String(o.zeroAlloc), tputs]);
             }
         }
         sections.push(section('D6 -- GC pressure + allocation-rate curve (per op-row)',
-            'The 0 B/op gate as a measured curve over n=1e3..1e6, for each of the 9 gated op-rows. zeroAlloc=true is the pass; throughput (ops/ms) is shown across the sweep.',
+            'The 0 B/op gate as a measured curve over n=1e3..1e6, for each gated op-row. zeroAlloc=true is the pass; throughput (ops/ms) is shown across the sweep.',
             null, tableRows(['op-row', 'zeroAlloc', 'ops/ms @ 1e3/1e4/1e5/1e6'], rows)));
     }
 

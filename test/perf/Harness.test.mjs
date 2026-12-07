@@ -34,6 +34,11 @@ import {
     expectedCells, INJECTED, DRIFT_GUARD, driftGuardFor, registryKMax, staleZeroBoundary,
 } from './Kinds.mjs';
 import { computeDiff } from './RedDiff.mjs';
+// The twin-rule exports are read through the NAMESPACE, so this file still links against a Kinds.mjs
+// that predates them: a revert check then fails the twin tests below one by one, by name, instead of
+// failing the whole file at import.
+import * as KINDS from './Kinds.mjs';
+import * as LOGN from '../../LogN.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -109,7 +114,7 @@ function lanes(mode, extraEnv) {
 
 // ---- spawn everything in parallel -------------------------------------------
 const [
-    sMain, sStale, sDrift, sDefer, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNiOverride,
+    sMain, sStale, sDrift, sDefer, sTwin, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNiOverride,
     lOk, lNoCalib, lNoEnd, lZero, lShort, lLong, lExit1, lLeak,
     tUnderscore, tMarkerGuard,
 ] = await Promise.all([
@@ -117,6 +122,7 @@ const [
     shard('inj-stale', PIN),
     shard('inj-drift', PIN),
     shard('inj-defer', PIN),
+    shard('inj-twin', PIN),
     shard('ni-inj', [...PIN, NOINL]),
     shard('ni-inj', PIN),
     shard('inj-tiny', [MAXS, NCR]),
@@ -250,6 +256,33 @@ test('(k) a RED lane that is NOT deferred fails the gate (verdict FAIL)', () => 
 });
 test('(i-k) the DEFERRED shard exits nonzero (the GREEN-deferred + RED-undeferred lanes)', () => {
     assert.notEqual(sDefer.code, 0);
+});
+
+// ---- (l) the twin rule, per row (Kinds.test.mjs) ------------------------------
+test('(l) control: a twinned lane reading its twin\'s count passes its twin test', () => {
+    expectLane(sTwin, 'Inj.twinSame', 'PASS', 1);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinSame [frac]'), true, sTwin.out);
+});
+test('(l) a twinned lane INSIDE its own k-budget but over twin + ZERO fails its twin test', () => {
+    const l = expectLane(sTwin, 'Inj.twinOver', 'PASS', 1);       // the k-budget admits it
+    const z = expectLane(sTwin, 'Inj.twinZero', 'PASS', 0);
+    assert.ok(l.scav > z.scav + 2, 'twinOver read ' + l.scav + ' beside ' + z.scav);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinOver [frac]'), false, 'the twin rule did not fire');
+});
+test('(l) a twin that is not a registered lane fails closed', () => {
+    expectLane(sTwin, 'Inj.twinGhost', 'PASS', 0);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinGhost [frac]'), false);
+});
+test('(l) a twin lane that emitted no row of the same kind fails closed', () => {
+    expectLane(sTwin, 'Inj.twinNoRow', 'PASS', 0);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinNoRow [frac]'), false);
+});
+test('(l) an untwinned lane gets no twin test; twin failures alone (no RED row) turn the shard exit nonzero', () => {
+    assert.equal(Object.keys(sTwin.lanes).length, 7, sTwin.out);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinBase'), undefined);
+    assert.equal(tapOf(sTwin, 'twin: Inj.twinZero'), undefined);
+    for (const id of Object.keys(sTwin.lanes)) assert.equal(sTwin.lanes[id].verdict, 'PASS', id);
+    assert.notEqual(sTwin.code, 0);
 });
 
 // ---- (e) Lanes.mjs integrity checks (fake shard) ----------------------------
@@ -394,19 +427,112 @@ test('BOUNDARY: every entry names a registered lane', () => {
     const ids = new Set(LANES.map((l) => l.id));
     for (const id of BOUNDARY) assert.ok(ids.has(id), 'BOUNDARY entry ' + id + ' has no lane');
 });
-test('shard registry: kinds = 729 cells, noinline = 609 cells, every shard > 0', () => {
+test('shard registry: kinds = 771 cells, noinline = 644 cells, every shard > 0', () => {
     // 1.4.0 added 5 new-API lanes (setFrom x2, search, quantileInto, rebuildFrom): +36 kinds cells    // (5 kinds x each group shard + 1 p30 each) and +25 noinline cells, over the 1.3.0 639 / 534 (setFrom x2, search, searchFrom, quantileInto, rebuildFrom).
     // 1.5.0 added the EulerTourTree group (9 lanes): +45 kinds cells (ett shard) + 9 p30 cells = +54 kinds,
     // and +45 noinline cells (ni-ett shard), over 1.4.x's 675 / 564.
+    // 1.6.0 added the 7 QuadHeap lanes to the binheap group: +35 kinds cells (binheap shard) + 7 p30 cells = +42 kinds,
+    // and +35 noinline cells (ni-binheap shard), over 1.5.x's 729 / 609.
     let a = 0, b = 0;
     for (const s of SHARDS_KINDS) { const n = expectedCells(s); assert.ok(n > 0, s); a += n; }
     for (const s of SHARDS_NOINLINE) { const n = expectedCells(s); assert.ok(n > 0, s); b += n; }
-    assert.equal(a, 729);
-    assert.equal(b, 609);
+    assert.equal(a, 771);
+    assert.equal(b, 644);
     for (const s of SHARDS_NOINLINE) assert.ok(SHARDS[s].flags.indexOf(NOINL) !== -1, s);
     for (const s of SHARDS_KINDS.concat(SHARDS_NOINLINE)) {
         for (const f of PIN) assert.ok(SHARDS[s].flags.indexOf(f) !== -1, s + ' ' + f);
     }
+});
+
+// ---- static: the twin rule (v1.6.0) -------------------------------------------------
+// A twinned lane is measured beside the lane it names and held to that lane's reading
+// (Kinds.test.mjs, per row). That comparison means something only if the two lanes are the SAME
+// experiment on two classes, so the mirror is pinned here: group, io, kinds, run-body text, S7k
+// signature, k for every (kind, shard mode) and BOUNDARY membership.
+const TWIN_KINDS = ['int', 'frac', 'p31', 'n31', 'p53', 'p30'];
+test('twin: exactly 7 twinned lanes (the QuadHeap set), each a mirror of a registered BinaryHeap lane', () => {
+    assert.equal(typeof KINDS.laneSig, 'function', 'Kinds.mjs does not export laneSig');
+    const byId = new Map(LANES.map((l) => [l.id, l]));
+    const twinned = LANES.filter((l) => l.twin !== undefined);
+    assert.deepEqual(twinned.map((l) => l.id), ['QuadHeap.push/pop', 'QuadHeap.changeKey', 'QuadHeap.topKey',
+        'QuadHeap.keyOf', 'QuadHeap.peek', 'QuadHeap.has', 'QuadHeap.remove'], 'the twinned lane set');
+    assert.equal(twinned.length, 7);
+    // APPENDED: the twinned lanes are the LAST 7 of the registry, so no earlier lane moved.
+    assert.deepEqual(LANES.slice(-7).map((l) => l.id), twinned.map((l) => l.id), 'twinned lanes are not the registry tail');
+    for (const l of twinned) {
+        const t = byId.get(l.twin);
+        assert.ok(t, l.id + ' names twin ' + String(l.twin) + ', which is not a registered lane');
+        assert.equal(t.twin, undefined, l.twin + ' is itself twinned (no chains)');
+        assert.equal(l.twin, 'BinaryHeap.' + l.id.slice(l.id.indexOf('.') + 1), l.id + ' twin id');
+        assert.equal(l.group, t.group, l.id + ' group');
+        assert.equal(l.group, 'binheap', l.id + ' group');
+        assert.equal(l.io, t.io, l.id + ' io');
+        assert.equal(l.run.toString(), t.run.toString(), l.id + ' run body is not its twin\'s, token for token');
+        assert.notEqual(l.run, t.run, l.id + ' shares its twin\'s closure (each lane is its own literal)');
+        assert.notEqual(l.make, t.make, l.id + ' shares its twin\'s builder');
+        assert.ok(l.make('int') instanceof LOGN.QuadHeap, l.id + ' builder does not build a QuadHeap');
+        assert.ok(t.make('int') instanceof LOGN.BinaryHeap, l.twin + ' builder does not build a BinaryHeap');
+        // Same kinds in a group shard and in the p30 shard, so every row has a same-kind twin row.
+        assert.deepEqual(KINDS.kindsFor(l), KINDS.kindsFor(t), l.id + ' kinds');
+        assert.deepEqual(KINDS.kindsFor(l, 'p30'), KINDS.kindsFor(t, 'p30'), l.id + ' p30 kinds');
+        assert.deepEqual(KINDS.laneSig(l), KINDS.laneSig(t), l.id + ' S7k signature');
+        for (const kind of TWIN_KINDS) {
+            for (const ni of [false, true]) {
+                assert.equal(laneK(l, kind, ni), laneK(t, kind, ni), l.id + ' [' + kind + '] laneK noinline=' + ni);
+                assert.equal(budgetFor(l, kind, ni, 12), budgetFor(t, kind, ni, 12), l.id + ' [' + kind + '] budget noinline=' + ni);
+            }
+        }
+        if (BOUNDARY.has(l.id)) assert.ok(BOUNDARY.has(l.twin), l.id + ' is in BOUNDARY but its twin ' + l.twin + ' is not');
+    }
+    assert.deepEqual(twinned.filter((l) => BOUNDARY.has(l.id)).map((l) => l.id), ['QuadHeap.topKey', 'QuadHeap.keyOf'],
+        'the QuadHeap BOUNDARY entries (LEDGER #20: the two `number | undefined` returns, nothing else)');
+});
+test('twin: twinVerdict is scav <= twinScav + ZERO (2), tighter than the k-budget, and fails closed', () => {
+    const tv = KINDS.twinVerdict;
+    assert.equal(typeof tv, 'function', 'Kinds.mjs does not export twinVerdict');
+    assert.equal(KINDS.ZERO_BUDGET, 2);
+    // Teeth: the k=1 budget at B1 = 12 is 18, so a reading of 18 PASSES its own budget -- beside a
+    // twin reading 12 it must still FAIL the twin rule.
+    assert.equal(budgetK(1, 12), 18);
+    assert.ok(18 <= budgetK(1, 12), 'the k-budget admits 18');
+    assert.equal(tv(18, 12), false, '18 beside a twin at 12');
+    assert.equal(tv(14, 12), true, 'twin + 2 is the last pass');
+    assert.equal(tv(15, 12), false, 'twin + 3 is the first fail');
+    assert.equal(tv(12, 12), true);
+    assert.equal(tv(0, 0), true);
+    assert.equal(tv(2, 0), true);
+    assert.equal(tv(3, 0), false);
+    assert.equal(tv(0, 12), true, 'reading UNDER the twin is not a twin failure');
+    // Fail closed: a missing / non-numeric / non-finite reading on EITHER side is never a pass.
+    for (const bad of [NaN, undefined, null, Infinity, -Infinity, '12', [12], {}, true]) {
+        assert.equal(tv(bad, 12), false, 'scav=' + String(bad));
+        assert.equal(tv(12, bad), false, 'twinScav=' + String(bad));
+        assert.equal(tv(0, bad), false, 'scav=0 twinScav=' + String(bad));
+    }
+    assert.equal(tv(), false);
+    assert.equal(tv(12), false);
+});
+
+// ---- static: the PerfGate scenario registry (TEXT gate; the file is read, never imported) ----
+// The QuadHeap perf scenarios are registered at the END of the PerfGate `scenarios: [ ... ]` array,
+// after every earlier scenario, in this order. Read as text: importing PerfGate.test.mjs would run it.
+test('PerfGate: the scenarios array registers exactly 75 unique identifiers, ending quadPushPopChurn, quadChangeKeyChurn, quadReadMix', () => {
+    const src = fs.readFileSync(path.join(HERE, 'PerfGate.test.mjs'), 'utf8');
+    const open = 'scenarios: [';
+    const close = '].map(chunked)';
+    const at = src.indexOf(open);
+    assert.ok(at !== -1, 'no `scenarios: [` in PerfGate.test.mjs');
+    assert.equal(src.indexOf(open, at + 1), -1, 'more than one `scenarios: [` in PerfGate.test.mjs');
+    const end = src.indexOf(close, at);
+    assert.ok(end !== -1, 'the scenarios array does not end in `].map(chunked)`');
+    const body = src.slice(at + open.length, end)
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/\/\/[^\n]*/g, ' ');
+    const names = body.split(',').map((x) => x.trim()).filter((x) => x.length > 0);
+    for (const n of names) assert.match(n, /^[A-Za-z_$][A-Za-z0-9_$]*$/, 'not a bare identifier: ' + JSON.stringify(n));
+    assert.equal(new Set(names).size, names.length, 'a scenario is registered twice');
+    assert.equal(names.length, 75, 'scenario count (last: ' + names[names.length - 1] + ')');
+    assert.deepEqual(names.slice(-3), ['quadPushPopChurn', 'quadChangeKeyChurn', 'quadReadMix']);
 });
 
 // ---- static: the G-EXIT record agrees with the registry ---------------------------

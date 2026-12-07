@@ -121,6 +121,12 @@ function spawnCell(member, dim, seed) {
     return parseCellResult(member, dim, r.stdout);
 }
 
+// The printed row label is the op object's own `row` key; a missing one is an error, never a guess.
+function rowOf(o) {
+    if (typeof o.row !== 'string') throw new Error('[bench] op result has no row key: ' + JSON.stringify(o.op));
+    return o.row;
+}
+
 function fmt(x) {
     if (typeof x !== 'number' || !isFinite(x)) return String(x);
     if (x === 0) return '0';
@@ -157,7 +163,7 @@ function summarize(results) {
         const r = results[m + '/D1'];
         for (const o of r.ops) {
             const band = '[' + fmt(o.slopeLo) + ',' + fmt(o.slopeHi) + ']';
-            console.log('  ' + (m + '.' + o.op).padEnd(18) + ' ' +
+            console.log('  ' + rowOf(o).padEnd(18) + ' ' +
                 o.r2.toFixed(4).padStart(7) + '  ' + fmt(o.slope).padStart(6) + '  ' +
                 band.padStart(15) + '  ' + (o.onLine ? 'ON ' : 'OFF') + '   ' +
                 o.foilR2.toFixed(4).padStart(6) + '  ' + (o.foilOff ? 'off' : 'ON!'));

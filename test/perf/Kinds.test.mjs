@@ -38,6 +38,10 @@ import {
     DRIFT_GUARD, deferralFor,
 } from './Kinds.mjs';
 import { parseFlags, pinnedSemiSpaceOk, noinlineOk } from './Flags.mjs';
+// The twin rule is read through the NAMESPACE, so this file still links against a Kinds.mjs that
+// predates it (a revert check runs the old registry under this gate). A registry that declares a
+// `twin` without exporting twinVerdict fails every twin test below with a TypeError: closed.
+import * as KINDS from './Kinds.mjs';
 
 const SHARD = process.env.LOGN_SHARD || 'lct';
 const sh = SHARDS[SHARD];
@@ -157,5 +161,27 @@ for (const r of rows) {
             ' (' + r.io + ')' + (r.verdict === 'UNDEFER'
                 ? '; it is GREEN now -- remove from DEFERRED (' + r.defer + ').'
                 : '. Fix the code, never the budget.'));
+    });
+}
+
+// ---- twin rule (v1.6.0) -------------------------------------------------------
+// A lane that declares `twin` is ALSO held to its twin's reading: the row of the twin lane for the
+// SAME kind, measured in THIS child (same process, same Bcalib). One test per twinned row, so a red
+// names its cell; its own budget test above still applies. FAIL CLOSED: a `twin` that is not a
+// registered lane id, or a twin lane that emitted no row of this kind here, fails the test -- an
+// absent comparison is never a pass. A failing twin test exits this child non-zero like any other.
+const laneById = new Map(LANES.map((l) => [l.id, l]));
+for (const r of rows) {
+    const lane = laneById.get(r.id);
+    if (!lane || lane.twin === undefined) continue;
+    const twinId = lane.twin;
+    test('twin: ' + r.id + ' [' + r.kind + '] reads <= ' + String(twinId) + ' + ZERO', () => {
+        assert.ok(typeof twinId === 'string' && laneById.has(twinId),
+            r.id + ' declares twin ' + String(twinId) + ', which is not a registered lane');
+        const t = rows.find((x) => x.id === twinId && x.kind === r.kind);
+        assert.ok(t, r.id + ' [' + r.kind + ']: twin ' + twinId + ' emitted no [' + r.kind + '] row in shard ' + SHARD);
+        assert.ok(KINDS.twinVerdict(r.scav, t.scav),
+            r.id + ' [' + r.kind + '] read ' + r.scav + ' scavenges, its twin ' + twinId + ' read ' + t.scav +
+            ' in the same child: over twin + ' + ZERO_BUDGET + '. Fix the code, never the rule.');
     });
 }
