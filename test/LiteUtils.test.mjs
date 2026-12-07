@@ -6,13 +6,16 @@
  * test/v8/drv-hot.mjs; (e) teeth: max = measured - 1 exits 1 (OVER) per function; (f) revert check:
  * the frozen 1.5.1 build (9eb484c, _lcgNext = 36 bytes) must exit 1; (g) import-audit gate + control:
  * import-audit.sh on the live LogN.js must end VERDICT CLEAN, and a copy with one global assignment
- * appended must end VERDICT DIRTY (a `G` record naming it).
+ * appended must end VERDICT DIRTY (a `G` record naming it); (h) RI-3: the eight BinaryHeap hot bodies
+ * on test/v8/drv-binheap.mjs, each "1 match(es)" at its measured length, with teeth and controls (see
+ * section (h) below).
  *
  * Tier: DETERMINISTIC (bytecode length does not depend on tier-up timing). The maxima are a property
- * of ONE V8, so rows (d)-(f) are pinned to node v26.8.2 and skip with a reason elsewhere. Maxima were
+ * of ONE V8, so rows (d)-(f) and (h) (all but its heap-work layout control, which spawns node only
+ * and runs on every node) are pinned to node v26.8.2 and skip with a reason elsewhere. Maxima were
  * MEASURED once in report mode (bytecode-budget --fn _lcgNext,_arcHash,alloc,free) on v26.8.2 and
- * equal the measured lengths. Only bytecode-budget --max (d) and import-audit (g) are gates; the diff
- * tools and code-size-diff are REPORTED (npm run v8:*), never part of npm test.
+ * equal the measured lengths. Only bytecode-budget --max (d), (h) and import-audit (g) are gates;
+ * the diff tools and code-size-diff are REPORTED (npm run v8:*), never part of npm test.
  *
  * Row (g) tier: DETERMINISTIC (import-audit's verdict is, per its llms.txt). The claim gated is
  * `sideEffects: false` (package.json / llms.txt / README): importing LogN.js yields no G / H / E / L /
@@ -29,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LITE_UTILS_VERSION, liteUtilsScript } from './tools/lite-utils.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -260,5 +263,203 @@ test('control: import-audit on a copy of LogN.js with an appended global exits 1
         assert.equal(r.status, 1, out(r));
         assert.match(out(r), /^VERDICT DIRTY$/m);
         assert.match(out(r), /^  G added __lognImportAuditControl x\d+$/m);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ---- (h) RI-3: BinaryHeap bytecode pin (C3 QuadHeap program, bytecode half of ruling R-1) -------
+// The eight BinaryHeap hot bodies keep their bytecode LENGTH while a 4-ary preset is added next to
+// them. Their names are not unique in LogN.js (MinMaxHeap.push / _siftUp, the meldable heaps' push
+// / remove, any preset), and bytecode-budget counts every compiled function of a name: the gate is
+// unambiguous because V8 compiles lazily and test/v8/drv-binheap.mjs constructs BinaryHeap only, so
+// every row asserts "1 match(es): N" with N spelled out. Maxima = the lengths MEASURED on v26.8.2
+// with drv-binheap.mjs in report mode (2026-12-07, LogN.js 5df09a8 / 06f7b835). Tier: DETERMINISTIC,
+// node v26.8.2 only (gateSkip). Teeth and controls: every maximum - 1 -> 8 OVER; drv-heap-collide.mjs
+// (+ MinMaxHeap) -> 2 matches for push and _siftUp; one statement added to BinaryHeap.pop in a
+// staged copy -> OVER; an exported LOGN_LIB does not pick the build; heap-work's layout check exits 2.
+// The staged old build is `git show <full sha of 5df09a8>:LogN.js`, sha256-pinned (never .handoff/).
+const BH_DRIVER = join(ROOT, 'test', 'v8', 'drv-binheap.mjs');
+const BH_COLLIDE = join(ROOT, 'test', 'v8', 'drv-heap-collide.mjs');
+const BH_WORK = join(ROOT, 'test', 'v8', 'heap-work.mjs');
+const BH_REF = '5df09a8f0b6ed76542551e14a8a66f0099825a0a';   // v1.5.4
+const BH_REF_SHA256 = '06f7b835c61080190078c5e9549225e2c2025ac6e97f40d015a549acb0bc1018';
+const BH_MEASURED = { push: 185, pop: 84, changeKey: 221, remove: 201, _siftUp: 117, _siftUpAt: 129, _siftDown: 182, _siftDownAt: 194 };
+const BH_FNS = Object.keys(BH_MEASURED);
+// the int32 `acc` drv-binheap.mjs prints for BinaryHeap (5 fixed rounds; engine-independent)
+const BH_ACC = -200825041;
+function bhMax(delta) { return BH_FNS.map((f) => f + '=' + (BH_MEASURED[f] + delta)).join(','); }
+// the "  fn: 1 match(es): N" lines of a tool run, in BH_FNS order (a missing or 2-match line is '')
+function bhLines(r) {
+    return BH_FNS.map((f) => {
+        const m = out(r).match(new RegExp('^  ' + f + ': 1 match\\(es\\): \\d+$', 'm'));
+        return m ? m[0] : '';
+    });
+}
+const BH_LINES = BH_FNS.map((f) => '  ' + f + ': 1 match(es): ' + BH_MEASURED[f]);
+// `node drv-binheap.mjs <lib>`: the build is an explicit argument, the env carries no LOGN_LIB
+function bhAcc(lib) {
+    const env = { ...process.env };
+    delete env.LOGN_LIB;
+    delete env.NODE_OPTIONS;
+    const r = spawnSync(process.execPath, [BH_DRIVER, lib], { encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL', cwd: ROOT, env });
+    assert.equal(r.error, undefined, String(r.error));
+    assert.equal(r.status, 0, out(r));
+    const m = String(r.stdout).match(/^drv-binheap rounds=5 arity=2 acc=(-?\d+)\n$/);
+    assert.ok(m, 'no drv-binheap line in: ' + out(r));
+    return Number(m[1]);
+}
+// a copy of the live LogN.js with ONE statement added at the top of BinaryHeap.pop (count-checked)
+function bhPopMutant(dir) {
+    const src = readFileSync(join(ROOT, 'LogN.js'), 'utf8');
+    const cls = 'export class BinaryHeap {';
+    const at = src.indexOf(cls);
+    assert.ok(at !== -1 && src.indexOf(cls, at + 1) === -1, 'one BinaryHeap class');
+    const end = src.indexOf('\nexport class ', at + 1);
+    assert.ok(end > at, 'BinaryHeap is followed by another class');
+    const find = '    pop() {\n        const n = this._n;\n';
+    const body = src.slice(at, end);
+    assert.equal(body.split(find).length - 1, 1, 'exactly one BinaryHeap.pop head');
+    const mutated = src.slice(0, at) + body.replace(find, find + '        this._version = this._version | 0;\n') + src.slice(end);
+    assert.equal(mutated.length, src.length + '        this._version = this._version | 0;\n'.length);
+    const f = join(dir, 'LogN.js');
+    writeFileSync(f, mutated);
+    return f;
+}
+let bhGitCache = null;
+function bhGitShow() {
+    if (bhGitCache) return bhGitCache;
+    // the commit is asked for on its own: `git show <40 hex>:LogN.js` words an ABSENT commit as "path
+    // 'LogN.js' exists on disk, but not in '<sha>'" (git 2.54), which is not a skip pattern
+    const opt = { cwd: ROOT, timeout: 60000, killSignal: 'SIGKILL', maxBuffer: 64 << 20 };
+    const has = spawnSync('git', ['cat-file', '-e', BH_REF], opt);
+    if (has.error && has.error.code === 'ENOENT') return (bhGitCache = { skip: 'git is missing' });
+    if (has.error || has.status === null) throw new Error('git cat-file failed: ' + (has.error ? has.error.message : 'signal ' + has.signal));
+    if (has.status !== 0) {
+        const err = String(has.stderr).trim();
+        if (has.status === 1 && err === '') return (bhGitCache = { skip: 'commit ' + BH_REF + ' is absent (shallow clone): git cat-file -e exits 1' });
+        if (/not a git repository/i.test(err)) return (bhGitCache = { skip: 'no git history: ' + err.split('\n')[0] });
+        throw new Error('git cat-file failed (' + has.status + '): ' + err);
+    }
+    const r = spawnSync('git', ['show', BH_REF + ':LogN.js'], opt);
+    if (r.error || r.status === null) throw new Error('git show failed: ' + (r.error ? r.error.message : 'signal ' + r.signal));
+    if (r.status !== 0) throw new Error('git show failed (' + r.status + '): ' + String(r.stderr));
+    return (bhGitCache = { buf: r.stdout });
+}
+function bhFrozenSkip() {
+    const g = gateSkip();
+    if (g) return g;
+    return bhGitShow().skip || false;
+}
+
+test('GATE (RI-3): bytecode-budget --max ' + bhMax(0) + ' on drv-binheap.mjs exits 0, every name 1 match(es) at its measured length', { skip: gateSkip() }, () => {
+    const r = gate(bhMax(0), BH_DRIVER);
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /^VERDICT WITHIN$/m);
+    // exactly one match per name AND the exact length: a second same-named body, a vanished function
+    // or a SHORTER body cannot pass (--max alone is one-sided)
+    assert.deepEqual(bhLines(r), BH_LINES, out(r));
+    for (const f of BH_FNS) assert.match(out(r), new RegExp('^  ' + f + ': WITHIN ', 'm'));
+    assert.equal(bhAcc(join(ROOT, 'LogN.js')), BH_ACC);
+});
+
+test('teeth (RI-3): every maximum - 1 (' + bhMax(-1) + ') exits 1 with 8 OVER', { skip: gateSkip() }, () => {
+    const r = gate(bhMax(-1), BH_DRIVER);
+    assert.equal(r.status, 1, out(r));
+    assert.match(out(r), /^VERDICT OVER$/m);
+    for (const f of BH_FNS) {
+        assert.match(out(r), new RegExp('^  ' + f + ': OVER -- length\\(s\\) ' + BH_MEASURED[f] + ' > max ' + (BH_MEASURED[f] - 1) + '$', 'm'));
+    }
+    assert.equal((out(r).match(/^  \S+: OVER /mg) || []).length, 8);
+    assert.equal((out(r).match(/^  \S+: WITHIN /mg) || []).length, 0);
+});
+
+test('control (RI-3): drv-heap-collide.mjs (BinaryHeap + MinMaxHeap) reads push and _siftUp as 2 match(es), the other six as 1', { skip: gateSkip() }, () => {
+    const r = bb(['--node', process.execPath, '--fn', BH_FNS.join(','), '--node-version', PINNED_NODE, BH_COLLIDE]);
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /^VERDICT REPORTED$/m);
+    assert.match(out(r), /^  push: 2 match\(es\): \d+,\d+$/m);
+    assert.match(out(r), /^  _siftUp: 2 match\(es\): \d+,\d+$/m);
+    const lines = bhLines(r);
+    for (let i = 0; i < BH_FNS.length; i++) {
+        const f = BH_FNS[i];
+        assert.equal(lines[i], f === 'push' || f === '_siftUp' ? '' : BH_LINES[i], f + ' in: ' + out(r));
+    }
+    // and the gate itself, on that driver, is not WITHIN-with-one-match: the "1 match(es)" assert has teeth
+    assert.notDeepEqual(lines, BH_LINES);
+});
+
+test('provenance (RI-3): the staged 5df09a8 build (git show, sha256-pinned) prints the same 8 lines and the same acc', { skip: bhFrozenSkip() }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-bh-frozen-'));
+    try {
+        const buf = bhGitShow().buf;
+        assert.equal(sha(buf), BH_REF_SHA256, 'git show ' + BH_REF + ':LogN.js bytes differ from the pin');
+        const f = join(tmp, 'LogN.js');
+        writeFileSync(f, buf);
+        const then = gate(bhMax(0), BH_DRIVER, { LOGN_LIB: f });
+        assert.equal(then.status, 0, out(then));
+        assert.match(out(then), /^VERDICT WITHIN$/m);
+        assert.deepEqual(bhLines(then), BH_LINES, out(then));
+        const now = gate(bhMax(0), BH_DRIVER);
+        assert.deepEqual(bhLines(now), bhLines(then));
+        const accThen = bhAcc(f);
+        assert.equal(accThen, BH_ACC);
+        assert.equal(bhAcc(join(ROOT, 'LogN.js')), accThen);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('mutant (RI-3): one statement added to BinaryHeap.pop in a staged copy exits 1 (pop OVER, the other seven unmoved)', { skip: gateSkip() }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-bh-mutant-'));
+    try {
+        const r = gate(bhMax(0), BH_DRIVER, { LOGN_LIB: bhPopMutant(tmp) });
+        assert.equal(r.status, 1, out(r));
+        assert.match(out(r), /^VERDICT OVER$/m);
+        const m = out(r).match(/^  pop: 1 match\(es\): (\d+)$/m);
+        assert.ok(m, out(r));
+        assert.ok(Number(m[1]) > BH_MEASURED.pop, 'pop grew: ' + m[1]);
+        assert.match(out(r), new RegExp('^  pop: OVER -- length\\(s\\) ' + m[1] + ' > max ' + BH_MEASURED.pop + '$', 'm'));
+        const lines = bhLines(r);
+        for (let i = 0; i < BH_FNS.length; i++) {
+            if (BH_FNS[i] !== 'pop') assert.equal(lines[i], BH_LINES[i]);
+        }
+        assert.equal((out(r).match(/^  \S+: OVER /mg) || []).length, 1);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// fail-open pin: the mutant above, exported as LOGN_LIB, must not be the build the gate measures
+test('env pin (RI-3): an exported LOGN_LIB=<pop mutant> does not change the drv-binheap GATE result', { skip: gateSkip() }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-bh-envpin-'));
+    const prev = process.env.LOGN_LIB;
+    try {
+        process.env.LOGN_LIB = bhPopMutant(tmp);
+        const r = gate(bhMax(0), BH_DRIVER);
+        assert.equal(r.status, 0, out(r));
+        assert.match(out(r), /^VERDICT WITHIN$/m);
+        assert.deepEqual(bhLines(r), BH_LINES, out(r));
+        assert.equal(bhAcc(join(ROOT, 'LogN.js')), BH_ACC);
+    } finally {
+        if (prev === undefined) delete process.env.LOGN_LIB; else process.env.LOGN_LIB = prev;
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+// heap-work.mjs fails closed: BinaryHeap declared 4-ary is exit 2 with the layout line, never a number
+test('control (RI-3): heap-work.mjs exits 2 when the class is not laid out as the declared arity', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-bh-layout-'));
+    try {
+        const f = join(tmp, 'drv-wrong-arity.mjs');
+        writeFileSync(f, 'import { heapWork } from ' + JSON.stringify(pathToFileURL(BH_WORK).href) + ';\n' +
+            'import { BinaryHeap } from ' + JSON.stringify(pathToFileURL(join(ROOT, 'LogN.js')).href) + ';\n' +
+            'const arity = Number(process.argv[2]);\n' +
+            'console.log(\'acc=\' + heapWork(\'drv-wrong-arity\', BinaryHeap, arity));\n');
+        const run = (arity) => spawnSync(process.execPath, [f, String(arity)], { encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL', cwd: tmp });
+        const bad = run(4);
+        assert.equal(bad.status, 2, out(bad));
+        assert.equal(bad.stdout, '');
+        assert.match(bad.stderr, /^drv-wrong-arity: BinaryHeap must be laid out 4-ary: layoutOf live min \/ max = 2 \/ 2, build min \/ max = 2 \/ 2 /);
+        const odd = run(3);
+        assert.equal(odd.status, 2, out(odd));
+        assert.match(odd.stderr, /^drv-wrong-arity: arity must be 2 or 4 \(got 3\)\n$/);
+        const good = run(2);
+        assert.equal(good.status, 0, out(good));
+        assert.equal(good.stdout, 'acc=' + BH_ACC + '\n');
     } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
