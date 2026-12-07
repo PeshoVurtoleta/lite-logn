@@ -53,7 +53,8 @@ import { renderHtml } from '../benchmark/Report.mjs';
 import {
     MEMBERS as WITNESS_MEMBERS, BINARYHEAP_R2_FLOOR, BINARYHEAP_SLOPE_LO, BINARYHEAP_SLOPE_HI,
 } from './witness.mjs';
-import { BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import * as WITNESS from './witness.mjs';
+import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree } from '../LogN.js';
 import { readFileSync } from 'node:fs';
 
 const SEED = 0x9e3779b1 >>> 0;
@@ -75,7 +76,7 @@ const SYNC = { D1, D2, D3, D4, D7, D8 };
 const ASYNC = { D5, D6 };
 
 /** Op-row count per member (the gated D1 witness rows). */
-const OPS_PER_MEMBER = { BinaryHeap: 1, Fenwick: 2, SegmentTree: 2, SkipList: 2, Treap: 1, Scapegoat: 1, MinMaxHeap: 1, SplayTree: 1, BinomialHeap: 1, PairingHeap: 1, FibonacciHeap: 1, Fenwick2D: 2, SegmentTree2D: 2, SortedArray: 1, PersistentSegTree: 1, MergeSortTree: 1, WaveletTree: 1, CartesianTree: 1, LinkCutTree: 1, EulerTourTree: 1 };
+const OPS_PER_MEMBER = { BinaryHeap: 2, Fenwick: 2, SegmentTree: 2, SkipList: 2, Treap: 1, Scapegoat: 1, MinMaxHeap: 1, SplayTree: 1, BinomialHeap: 1, PairingHeap: 1, FibonacciHeap: 1, Fenwick2D: 2, SegmentTree2D: 2, SortedArray: 1, PersistentSegTree: 1, MergeSortTree: 1, WaveletTree: 1, CartesianTree: 1, LinkCutTree: 1, EulerTourTree: 1 };
 
 for (const member of SUBJECTS) {
     test('anti-vacuity: ' + member + ' D1/D2/D3/D4/D7/D8 return positive numbers', () => {
@@ -179,7 +180,7 @@ for (const member of SUBJECTS) {
     });
 }
 
-test('structure: D1 emits exactly the 25 gated witness op-rows across the 20 members', () => {
+test('structure: D1 emits exactly the 26 gated witness op-rows across the 20 members', () => {
     let total = 0;
     const rowKeys = [];
     for (const m of SUBJECTS) {
@@ -187,7 +188,7 @@ test('structure: D1 emits exactly the 25 gated witness op-rows across the 20 mem
         total += r.ops.length;
         for (const o of r.ops) rowKeys.push(o.row);
     }
-    assert.equal(total, 25, 'D1 must emit exactly 25 gated op-rows');
+    assert.equal(total, 26, 'D1 must emit exactly 26 gated op-rows');
     assert.deepEqual(rowKeys, OP_ROWS, 'the emitted op-rows must equal Matrix.OP_ROWS');
 });
 
@@ -227,7 +228,26 @@ test('D1 for a preset name used as a SUBJECT throws, like any non-member', () =>
     assert.throws(() => D1('Nope', OPTS.D1), /unhandled member/);
 });
 
-test('report: row labels printed from o.row equal member.op for every OP_ROWS key (D1 and D6)', () => {
+test('D6 dispatch: D6(BinaryHeap) runs its QuadHeap.pop row on a real QuadHeap (the prototype pop() is called)', async () => {
+    // Teeth for the preset dispatch: D6 builds each row's kernel from the ROW's own name (QuadHeap),
+    // not from the subject it was asked for (BinaryHeap). A D6 that dispatched the preset row by the
+    // subject would run BinaryHeap's kernel under the QuadHeap.pop label and leave this counter at 0.
+    const original = QuadHeap.prototype.pop;
+    assert.equal(typeof original, 'function', 'QuadHeap must have a real pop() to spy on');
+    let calls = 0;
+    let r;
+    QuadHeap.prototype.pop = function () { calls++; return original.apply(this, arguments); };
+    try {
+        r = await D6('BinaryHeap', OPTS.D6);
+    } finally {
+        QuadHeap.prototype.pop = original;
+    }
+    assert.equal(QuadHeap.prototype.pop, original, 'QuadHeap pop() must be restored');
+    assert.ok(calls > 0, 'D6(BinaryHeap) must call the REAL QuadHeap.prototype.pop; a subject-keyed dispatch reads 0 here (got ' + calls + ')');
+    assert.ok(r.perOp.some((o) => o.row === 'QuadHeap.pop'), 'D6(BinaryHeap).perOp must carry the QuadHeap.pop row');
+});
+
+test('report: row labels printed from o.row are the row keys, for every OP_ROWS key (D1 and D6)', () => {
     // Minimal cells for the dimensions this test does not inspect (renderHtml reads every dimension).
     const other = {
         D2: { points: [{ ops: 1000, nsPerOp: 1 }, { ops: 2000, nsPerOp: 1 }], drift: 1 },
@@ -267,19 +287,20 @@ test('report: row labels printed from o.row equal member.op for every OP_ROWS ke
     assert.ok(!quad.includes('<td>BinaryHeap.pop</td>'), 'the member.op label must not be printed when row differs');
 });
 
-test('structure: the FOILS registry is the 25 gated rows + the SkipList counter-foil; cells() is 20 x 8 = 160', () => {
+test('structure: the FOILS registry is the 26 gated rows + the SkipList counter-foil (27 keys); cells() is 20 x 8 = 160', () => {
     assert.deepEqual(foilRowKeys(), OP_ROWS, 'FOILS gated rows must equal OP_ROWS');
     for (const k of OP_ROWS) assert.ok(FOILS[k] && typeof FOILS[k].run === 'function', k + ' must carry a kernel');
     assert.ok(FOILS['SkipList.counter'] && FOILS['SkipList.counter'].kind === 'counter-foil',
         'the SkipList counter-foil must be registered');
-    assert.equal(Object.keys(FOILS).length, OP_ROWS.length + 1, 'FOILS = 25 gated rows + 1 counter-foil');
+    assert.equal(Object.keys(FOILS).length, OP_ROWS.length + 1, 'FOILS = 26 gated rows + 1 counter-foil');
+    assert.equal(Object.keys(FOILS).length, 27, 'FOILS = 26 gated rows + 1 counter-foil = 27 keys');
     assert.equal(cells().length, SUBJECTS.length * DIMENSIONS.length, 'matrix must be 20 x 8 = 160 cells');
     assert.equal(cells().length, 160);
 });
 
 test('D1 foil path (exercised once, cheaply): the O(n) foil LEAVES the log line', () => {
-    // The full O(n^2) foil is skipped in the vacuity loop; run it once for the cheapest
-    // member (BinaryHeap, one op-row, small sweep) to prove the foil path + off-line verdict.
+    // The full O(n^2) foil is skipped in the vacuity loop; run it once for one
+    // member (BinaryHeap, two op-rows, small sweep; the first row is read) to prove the foil path + off-line verdict.
     const r = D1('BinaryHeap', { seed: SEED, points: 2, foil: true });
     const o = r.ops[0];
     assert.equal(typeof o.foilR2, 'number', 'foil r2 must be numeric when the foil is computed');
@@ -295,7 +316,7 @@ test('D1 foil path (exercised once, cheaply): the O(n) foil LEAVES the log line'
 // only 2 or 3 points is nearly-always R^2 ~ 1 regardless of the underlying shape (a
 // line is trivially perfectly determined by too few points), which would make this
 // assertion vacuously pass on ANY foil, defeating the whole point of the check.
-test('D1 foil departure (all 25 gated op-rows): every foil genuinely MISSES the R^2 floor', () => {
+test('D1 foil departure (all 26 gated op-rows): every foil genuinely MISSES the R^2 floor', () => {
     let checked = 0;
     for (const member of SUBJECTS) {
         const r = D1(member, { seed: SEED, points: 5, foil: true });
@@ -307,7 +328,7 @@ test('D1 foil departure (all 25 gated op-rows): every foil genuinely MISSES the 
             checked++;
         }
     }
-    assert.equal(checked, 25, 'must have checked all 25 gated op-rows for foil departure');
+    assert.equal(checked, 26, 'must have checked all 26 gated op-rows for foil departure');
 });
 
 test('vacuityCheck has teeth: an impossible 0 in _check throws', () => {
@@ -467,13 +488,15 @@ const BENCH_SRC = readFileSync(new URL('../benchmark/Bench.mjs', import.meta.url
 const METHODOLOGY_SRC = readFileSync(new URL('../benchmark/METHODOLOGY.md', import.meta.url), 'utf8');
 const PROVE_RE = /prove|proof|proven/i;
 
-test('#1 witness gate UNCHANGED: R^2 floor 0.958, BinaryHeap band [5.76,13.44], MEMBERS.length 25', () => {
+test('#1 witness gate UNCHANGED: R^2 floor 0.958, BinaryHeap band [5.76,13.44], QuadHeap.pop band [5.33,12.43], MEMBERS.length 26', () => {
     // The frozen O(log n) witness gate (test/witness.mjs, D-02) is the family anchor; the
     // re-adopt must never loosen or re-center it. A mutation to any of these constants BITES.
     assert.equal(BINARYHEAP_R2_FLOOR, 0.958, 'the frozen R^2 floor');
     assert.equal(BINARYHEAP_SLOPE_LO, 5.76, 'the frozen BinaryHeap slope band low');
     assert.equal(BINARYHEAP_SLOPE_HI, 13.44, 'the frozen BinaryHeap slope band high');
-    assert.equal(WITNESS_MEMBERS.length, 25, 'the 25 gated witness op-rows (24 prior + EulerTourTree.subtreeAggregate)');
+    assert.equal(WITNESS.QUADHEAP_POP_SLOPE_LO, 5.33, 'the calibrated QuadHeap.pop slope band low');
+    assert.equal(WITNESS.QUADHEAP_POP_SLOPE_HI, 12.43, 'the calibrated QuadHeap.pop slope band high');
+    assert.equal(WITNESS_MEMBERS.length, 26, 'the 26 gated witness op-rows (25 prior + QuadHeap.pop)');
 });
 
 test('#1 witness IDENTITY: lite-logn is O(log n), never relabelled O(1)/throughput-invariant', () => {
@@ -494,7 +517,7 @@ test('#1 witness IDENTITY: lite-logn is O(log n), never relabelled O(1)/throughp
         'the Template smoke manifest must declare the O(log n) witness flavor');
 });
 
-test('#2 OP_CLASS: covers the 25 witness rows; SkipList/Treap EXPECTED; Scapegoat get WORST + set/delete AMORTIZED; SplayTree get/set/delete AMORTIZED; MinMaxHeap WORST; BinomialHeap push AMORTIZED + popMin/meld WORST; PairingHeap + FibonacciHeap popMin/decreaseKey/remove AMORTIZED; MergeSortTree countLE O(log^2 n); WaveletTree quantile + CartesianTree rangeMinIndex O(log n); no op painted O(1)', () => {
+test('#2 OP_CLASS: covers the 26 witness rows; SkipList/Treap EXPECTED; Scapegoat get WORST + set/delete AMORTIZED; SplayTree get/set/delete AMORTIZED; MinMaxHeap WORST; BinomialHeap push AMORTIZED + popMin/meld WORST; PairingHeap + FibonacciHeap popMin/decreaseKey/remove AMORTIZED; MergeSortTree countLE O(log^2 n); WaveletTree quantile + CartesianTree rangeMinIndex O(log n); no op painted O(1)', () => {
     // Every gated witness op-row carries an honest O(log n) class -- OR, for the 2D Fenwick2D
     // member, the honest O(log^2 n) class (a range query over TWO dimensions costs a squared log,
     // never a single log; OLOGN2_WORST keeps that price from being understated).
@@ -519,7 +542,7 @@ test('#2 OP_CLASS: covers the 25 witness rows; SkipList/Treap EXPECTED; Scapegoa
     // ALSO worst-case (a hard deterministic height bound, unlike the randomized members).
     // SortedArray.get is WORST-case O(log n) too: a DETERMINISTIC contiguous lower-bound binary
     // search (no RNG, no amortization -- the Scapegoat.get analogue). Mislabelling it BITES.
-    for (const op of ['BinaryHeap.push', 'BinaryHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex']) {
+    for (const op of ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex']) {
         assert.equal(OP_CLASS[op], OLOGN_WORST, op + ' must be the WORST-case O(log n) class string');
     }
     // Scapegoat's DETERMINISTIC set/delete pay for the worst-case get with an occasional rebuild
@@ -565,7 +588,7 @@ test('#2 OP_CLASS: covers the 25 witness rows; SkipList/Treap EXPECTED; Scapegoa
     // Full-teeth partition: every OP_CLASS key is accounted for by EXACTLY one of the four
     // lists below (worst union expected union amortized union log2 == all keys, disjoint) -- a
     // new/renamed op not wired into any list here would otherwise pass unnoticed.
-    const worstOps = ['BinaryHeap.push', 'BinaryHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex'];
+    const worstOps = ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex'];
     const expectedOps = ['SkipList.get', 'SkipList.set', 'SkipList.delete', 'Treap.get', 'Treap.set', 'Treap.delete', 'EulerTourTree.subtreeAggregate'];
     const amortizedOps = ['Scapegoat.set', 'Scapegoat.delete', 'SplayTree.get', 'SplayTree.set', 'SplayTree.delete', 'BinomialHeap.push', 'PairingHeap.popMin', 'PairingHeap.decreaseKey', 'PairingHeap.remove', 'FibonacciHeap.popMin', 'FibonacciHeap.decreaseKey', 'FibonacciHeap.remove', 'LinkCutTree.pathAggregate'];
     const log2Ops = ['Fenwick2D.update', 'Fenwick2D.rectSum', 'SegmentTree2D.update', 'SegmentTree2D.query', 'MergeSortTree.countLE'];
@@ -703,8 +726,7 @@ test('#4 doc gate: 0 timing-class "prove*" in METHODOLOGY/Report; the alloc clai
 });
 
 test('#5 report: D6 + D8 render ADJACENT to the O(log n) witness plot; clear + per-op witnesses sit with them', () => {
-    const opsFor = (m) => OP_ROWS.filter((k) => k.slice(0, k.indexOf('.')) === m).map((k) => k.slice(k.indexOf('.') + 1));
-    const rowsFor = (m) => OP_ROWS.filter((k) => k.slice(0, k.indexOf('.')) === m);
+    const rowsFor = (m) => OP_ROWS.filter((k) => rowOwner(k) === m);
     const fakeCell = (m, dim) => {
         if (dim === 'D1') {
             const ops = rowsFor(m).map((row) => ({ row, op: row.slice(row.indexOf('.') + 1), r2: 0.99, slope: 5, slopeLo: 1, slopeHi: 10, onLine: true, foilR2: 0.4, foilOff: true, foilName: 'O(n) foil' }));

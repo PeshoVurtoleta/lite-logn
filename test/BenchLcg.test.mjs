@@ -1,7 +1,7 @@
 /**
  * @zakkster/lite-logn -- benchmark LCG gate (ROADMAP C6, Research/SUMMARY #4).
  *
- * benchmark/Dimensions.mjs steps five benchmark key streams with the Numerical
+ * benchmark/Dimensions.mjs steps six benchmark key streams with the Numerical
  * Recipes LCG. Before C6 the step was `t = (t * 1103515245 + 12345) & 0x7fffffff`:
  * `t * 1103515245` is a DOUBLE product (above 2^53 for large t, low bits lost), so
  * from seed 1 the stream enters a cycle after a tail of 689 steps with period 10466
@@ -11,7 +11,7 @@
  *
  * Rows:
  *   (a) source gate: the FULL step text `t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff;`
- *       at exactly 5 sites (so row (c)'s local copy of the step is the one the file runs),
+ *       at exactly 6 sites (so row (c)'s local copy of the step is the one the file runs),
  *       and no double-product multiply (either operand order) anywhere in benchmark/.
  *       FAILS on the pre-C6 file (git show d1b4b8a:benchmark/Dimensions.mjs).
  *   (c) property + must-fail control: the same cycle finder sees no repeat of the
@@ -32,7 +32,7 @@ const BENCH_DIR = join(ROOT, 'benchmark');
 const REL = 'benchmark/Dimensions.mjs';
 const NEW_EXPR = 'Math.imul(t, 1103515245)';
 const STEP = 't = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff;';
-const SITES = 5;
+const SITES = 6;
 
 function countLiteral(text, lit) {
     let n = 0;
@@ -40,7 +40,7 @@ function countLiteral(text, lit) {
     return n;
 }
 
-test('(a) source gate: Dimensions.mjs runs the full imul LCG step at exactly 5 sites, no double product anywhere in benchmark/', () => {
+test('(a) source gate: Dimensions.mjs runs the full imul LCG step at exactly 6 sites, no double product anywhere in benchmark/', () => {
     const src = readFileSync(join(ROOT, REL), 'utf8');
     assert.equal(countLiteral(src, NEW_EXPR), SITES, 'Math.imul(t, 1103515245) sites in ' + REL);
     assert.equal(countLiteral(src, STEP), SITES, 'full LCG step sites in ' + REL);

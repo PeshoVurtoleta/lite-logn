@@ -303,14 +303,14 @@ function row(id, name, op, gatedTop, bytesAt) {
  * gatedTop = the max of that member's witness sweep (the gated window's top).
  */
 export const ROWS = Object.freeze([
-    row('SortedArray.get', 'SortedArray', 'get', 262144, bytesSortedArray),             // 2^18, witness.mjs:640 SA_GET_SWEEP
-    row('SkipList.get', 'SkipList', 'get', 131072, bytesSkipListGet),                   // 2^17, witness.mjs:601 SL_GET_SWEEP
-    row('SkipList.set', 'SkipList', 'set', 16384, bytesSkipListSet),                    // 2^14, witness.mjs:602 SL_SET_SWEEP
-    row('Treap.get', 'Treap', 'get', 131072, bytesTreap),                               // 2^17, witness.mjs:607 TR_GET_SWEEP
-    row('Scapegoat.get', 'Scapegoat', 'get', 131072, bytesScapegoat),                   // 2^17, witness.mjs:613 SG_GET_SWEEP
-    row('SplayTree.get', 'SplayTree', 'get', 131072, bytesSplayTree),                   // 2^17, witness.mjs:630 SP_GET_SWEEP
-    row('CartesianTree.rangeMinIndex', 'CartesianTree', 'rangeMinIndex', 262144, bytesCartesianTree), // 2^18, witness.mjs:702 CT_SWEEP
-    row('WaveletTree.quantile', 'WaveletTree', 'quantile', 262144, bytesWaveletTree),   // 2^18, witness.mjs:685 WT_SWEEP
+    row('SortedArray.get', 'SortedArray', 'get', 262144, bytesSortedArray),             // 2^18, witness.mjs SA_GET_SWEEP
+    row('SkipList.get', 'SkipList', 'get', 131072, bytesSkipListGet),                   // 2^17, witness.mjs SL_GET_SWEEP
+    row('SkipList.set', 'SkipList', 'set', 16384, bytesSkipListSet),                    // 2^14, witness.mjs SL_SET_SWEEP
+    row('Treap.get', 'Treap', 'get', 131072, bytesTreap),                               // 2^17, witness.mjs TR_GET_SWEEP
+    row('Scapegoat.get', 'Scapegoat', 'get', 131072, bytesScapegoat),                   // 2^17, witness.mjs SG_GET_SWEEP
+    row('SplayTree.get', 'SplayTree', 'get', 131072, bytesSplayTree),                   // 2^17, witness.mjs SP_GET_SWEEP
+    row('CartesianTree.rangeMinIndex', 'CartesianTree', 'rangeMinIndex', 262144, bytesCartesianTree), // 2^18, witness.mjs CT_SWEEP
+    row('WaveletTree.quantile', 'WaveletTree', 'quantile', 262144, bytesWaveletTree),   // 2^18, witness.mjs WT_SWEEP
 ]);
 
 // Build + kernel per ROWS index (internal; ROWS stays the published descriptor).

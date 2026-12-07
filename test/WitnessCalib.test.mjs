@@ -10,8 +10,8 @@
  *     the floor is inclusive, and every malformed input throws;
  *   - the tool refuses extra arguments before it measures, imports the gated kernels from
  *     ../witness.mjs and defines none of its own;
- *   - witness.mjs exports the kernels while its registry is still the 25 rows of the pre-calibration
- *     gate, with no QuadHeap row (that row and its band land only after the calibration holds).
+ *   - witness.mjs exports the kernels, and its registry is the 26 rows of the gate: the last row is
+ *     QuadHeap.pop, run by the calibrated kernel on the band the calibration printed.
  * The tool is spawned ONCE, on its refusal path only (an extra argument): nothing is measured by it.
  */
 
@@ -32,6 +32,7 @@ import {
     FENWICK_UPDATE_SLOPE_LO, FENWICK_UPDATE_SLOPE_HI,
     FENWICK_PREFIX_SLOPE_LO, FENWICK_PREFIX_SLOPE_HI,
 } from './witness.mjs';
+import * as WITNESS from './witness.mjs';
 
 const TOOL_URL = new URL('./tools/WitnessCalib.mjs', import.meta.url);
 const TOOL_SRC = readFileSync(TOOL_URL, 'utf8');
@@ -431,7 +432,7 @@ test('quiesce: the tool settles ONCE before round 1 exactly as the witness gate 
     assert.ok(!/--expose-gc|execArgv/.test(code), 'the tool never asks for --expose-gc (the gate runs without it)');
 });
 
-// --- witness.mjs: the kernels are exported, the gate is not changed yet -------------------------
+// --- witness.mjs: the kernels are exported and the gate runs them -------------------------------
 test('witness.mjs exports the pop kernels and sweeps the gate itself uses', () => {
     assert.equal(typeof measurePop, 'function');
     assert.equal(typeof measureQuadPop, 'function');
@@ -447,11 +448,26 @@ test('witness.mjs exports the pop kernels and sweeps the gate itself uses', () =
     assert.equal(MEMBERS[0].xOf, undefined, 'BinaryHeap.pop fits on the default log2 axis');
 });
 
-test('PRE-CALIBRATION: MEMBERS is still the 25 rows of the gate and no row runs measureQuadPop', () => {
-    // This flips in the batch that adds the QuadHeap.pop row and its band, after the calibration holds.
-    assert.equal(MEMBERS.length, 25);
-    assert.ok(MEMBERS.every((m) => m.run !== measureQuadPop), 'no MEMBERS row has run === measureQuadPop yet');
-    assert.ok(MEMBERS.every((m) => m.name !== 'QuadHeap'), 'no QuadHeap row yet');
+test('B5: MEMBERS is the 26 rows of the gate; the last row is QuadHeap.pop, run by the calibrated kernel on the calibrated band', () => {
+    assert.equal(MEMBERS.length, 26);
+    const last = MEMBERS[MEMBERS.length - 1];
+    assert.equal(last.name, 'QuadHeap', 'the QuadHeap row is appended LAST (the 25 prior rows keep their order)');
+    assert.equal(last.op, 'pop');
+    assert.equal(last.run, measureQuadPop, 'the calibrated kernel IS the gated QuadHeap.pop kernel');
+    assert.equal(MEMBERS.filter((m) => m.run === measureQuadPop).length, 1, 'exactly one MEMBERS row runs measureQuadPop');
+    assert.equal(MEMBERS.filter((m) => m.name === 'QuadHeap').length, 1, 'exactly one QuadHeap row');
+    assert.equal(last.r2Floor, 0.958, 'the shared R^2 floor, as a literal');
+    assert.equal(last.r2Floor, BINARYHEAP_R2_FLOOR);
+    assert.equal(last.sweep, POP_SWEEP, 'the sweep the tool calibrated on');
+    assert.equal(last.foilSweep, FOIL_SWEEP);
+    assert.equal(last.foil, measureFoil);
+    assert.equal(last.foilName, MEMBERS[0].foilName, 'the same foil label as the BinaryHeap.pop row');
+    assert.equal(last.fitRuns, undefined, 'a single-fit row: the shape the tool calibrated');
+    assert.equal(last.xOf, undefined, 'fits on the default log2 axis');
+    assert.equal(last.slopeLo, 5.33, 'the band low the calibration printed');
+    assert.equal(last.slopeHi, 12.43, 'the band high the calibration printed');
+    assert.equal(WITNESS.QUADHEAP_POP_SLOPE_LO, 5.33, 'the exported band low');
+    assert.equal(WITNESS.QUADHEAP_POP_SLOPE_HI, 12.43, 'the exported band high');
 });
 
 test('measureQuadPop is measurePop token for token, with QuadHeap in place of BinaryHeap', () => {

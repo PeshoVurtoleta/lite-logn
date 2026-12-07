@@ -22,7 +22,7 @@
  * and test/witness.mjs (repo-only) for the frozen D1 kernels/bands.
  */
 
-import { BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
 import { MEMBERS as WITNESS_MEMBERS, fitLogLinear } from '../test/witness.mjs';
 import {
     prng, median, warm, gcNow, percentile, collect, DEFAULT_SEED,
@@ -72,6 +72,22 @@ function kBinaryHeapPop(n) {
     // A full heap of n ids; each op pops the extremum id and re-pushes it with a
     // fresh key -- the O(log n) sift-down + sift-up pair, size steady at n.
     const h = new BinaryHeap(n, 'min');
+    const rng = prng(0x1234 ^ n);
+    for (let k = 0; k < n; k++) h.push(k, rng());
+    let t = 1;
+    return {
+        obj: h,
+        // SINK is kept a 32-bit Smi (`| 0`): an unbounded `SINK += id` would grow past
+        // the Smi range (2^31) and box a fresh HeapNumber PER OP -- transient garbage
+        // that would masquerade as per-op allocation in D6. `| 0` keeps it alloc-free.
+        op: () => { const id = h.pop(); t = (Math.imul(t, 1103515245) + 12345) & 0x7fffffff; h.push(id, t); SINK = (SINK + id) | 0; },
+    };
+}
+
+function kQuadHeapPop(n) {
+    // A full heap of n ids; each op pops the extremum id and re-pushes it with a
+    // fresh key -- the O(log n) sift-down + sift-up pair, size steady at n.
+    const h = new QuadHeap(n, 'min');
     const rng = prng(0x1234 ^ n);
     for (let k = 0; k < n; k++) h.push(k, rng());
     let t = 1;
@@ -492,6 +508,7 @@ export function makeOpKernel(member, op, n) {
     const key = member + '.' + op;
     switch (key) {
         case 'BinaryHeap.pop': return kBinaryHeapPop(n);
+        case 'QuadHeap.pop': return kQuadHeapPop(n);
         case 'Fenwick.update': return kFenwickUpdate(n);
         case 'Fenwick.prefix': return kFenwickPrefix(n);
         case 'SegmentTree.update': return kSegUpdate(n);

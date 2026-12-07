@@ -560,6 +560,19 @@ export const LCT_PATH_SLOPE_HI = 78.74;       // warm median 56.2396 * 1.4
 export const ETT_SUBTREE_SLOPE_LO = 55.16;    // median-of-15 91.936 * 0.6 (warm post-torture; R^2 0.9749..0.9931)
 export const ETT_SUBTREE_SLOPE_HI = 128.71;   // median-of-15 91.936 * 1.4 (slope range 88.39..94.78)
 
+// --- QuadHeap (4-ary preset of BinaryHeap): shared R^2 floor, OWN pop band on the DEFAULT log2 axis ----
+// Same procedure (decisions/0004-witness-band.md): the R^2 floor (0.958) is FROZEN family-wide; the
+// band is the MEDIAN slope of N = 15 single fits x [0.6, 1.4]. QuadHeap's gated op is pop, measured by
+// measureQuadPop over POP_SWEEP against the sorted-array-insert foil of the BinaryHeap.pop row.
+// CALIBRATION MEASUREMENT (test/tools/WitnessCalib.mjs, one run, 2026-12-07T19:56:01Z, node v26.8.2,
+// N = 15 single fits interleaved with the BinaryHeap.pop control; load average 2.25 2.42 2.53 at the
+// start and 2.99 2.64 2.60 at the end; run log sha256/8 91f0a2ec): median slope 8.8759 ns/level, slope
+// range 8.3556..9.3783, R^2 min 0.9701 and median 0.9796 (0 of the 15 fits below the floor) -> band
+// [5.33, 12.43]. The interleaved control (the host check of that run) read a median slope of 9.1145
+// ns/level, inside its own gate band [5.76, 13.44].
+export const QUADHEAP_POP_SLOPE_LO = 5.33;         // median 8.8759 * 0.6
+export const QUADHEAP_POP_SLOPE_HI = 12.43;        // median 8.8759 * 1.4
+
 // Gated pop sweep: pinned to the steady band (L1 micro-floor below and the
 // memory wall above ~1e6 both flake the fit). The foil sweep stays where an
 // O(n^2) sorted-array build is affordable.
@@ -886,8 +899,8 @@ function measureFoil(n) {
 // timing bracket. An OWN function literal: it shares no call site with measurePop, so
 // measurePop's BinaryHeap sites stay monomorphic. The only helpers the two have in
 // common are the class-free ones measurePop already calls: nowNs() and mulberry32().
-// NOT a MEMBERS row yet (unreferenced in this file): test/tools/WitnessCalib.mjs
-// calibrates its slope band first (decisions/0004-witness-band.md).
+// The kernel of the gated QuadHeap.pop row (the last MEMBERS entry); its slope band was
+// calibrated by test/tools/WitnessCalib.mjs (decisions/0004-witness-band.md).
 function measureQuadPop(n) {
     const reps = Math.max(4, Math.ceil(4e6 / n));
     const ids = new Uint32Array(n);
@@ -2886,6 +2899,18 @@ export const MEMBERS = [
         // shape can dip a single fit's R^2 below the floor in a minority of post-torture runs; the median-of-
         // ETT_FIT_RUNS clears it reliably. Floor + band unchanged; an O(n) shape fails every fit.
         fitRuns: ETT_FIT_RUNS,
+    },
+    {
+        name: 'QuadHeap',
+        op: 'pop',
+        sweep: POP_SWEEP,
+        foilSweep: FOIL_SWEEP,
+        r2Floor: BINARYHEAP_R2_FLOOR,          // shared floor (decisions/0004)
+        slopeLo: QUADHEAP_POP_SLOPE_LO,        // own band (N = 15 calibration, see the constants)
+        slopeHi: QUADHEAP_POP_SLOPE_HI,
+        run: measureQuadPop,
+        foil: measureFoil,
+        foilName: 'sorted-array insert (O(n) shift)',
     },
 ];
 

@@ -26,9 +26,10 @@ export const NA = 'n/a';
 /** The twenty shipped members, in build order. */
 export const SUBJECTS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'MergeSortTree', 'WaveletTree', 'CartesianTree', 'LinkCutTree', 'EulerTourTree'];
 
-/** The gated D1 witness op-rows (row key `Name.op`), in build order. */
+/** The gated D1 witness op-rows (row key `Name.op`), in build order; a preset row follows its owner's row. */
 export const OP_ROWS = [
     'BinaryHeap.pop',
+    'QuadHeap.pop',
     'Fenwick.update', 'Fenwick.prefix',
     'SegmentTree.update', 'SegmentTree.query',
     'SkipList.get', 'SkipList.set',
@@ -460,6 +461,7 @@ export const OLOGN2_WORST = 'O(log^2 n) worst-case';
 export const OP_CLASS = Object.freeze({
     'BinaryHeap.push': OLOGN_WORST,   // sift-up the full height of the heap array
     'BinaryHeap.pop': OLOGN_WORST,    // sift-down the full height (the gated witness op)
+    'QuadHeap.pop': OLOGN_WORST,      // 4-ary sift-down the full height (the gated row of the BinaryHeap preset)
     'Fenwick.update': OLOGN_WORST,    // climb the i & -i update walk to the root
     'Fenwick.prefix': OLOGN_WORST,    // descend the i & -i prefix walk to 0
     'SegmentTree.update': OLOGN_WORST, // climb leaf -> root
