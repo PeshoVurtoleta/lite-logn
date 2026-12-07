@@ -1,5 +1,6 @@
 // heap-work.mjs -- the indexed-heap workload shared by the bytecode drivers of test/LiteUtils.test.mjs
-// (drv-binheap.mjs, drv-heap-collide.mjs). Test tooling only: not shipped, never imported by LogN.js.
+// (drv-binheap.mjs, drv-heap-collide.mjs, drv-quadheap.mjs).
+// Test tooling only: not shipped, never imported by LogN.js.
 //
 //   import { heapLibUrl, heapWork, heapDie, HEAP_ROUNDS } from './heap-work.mjs';
 //   const mod = await import(heapLibUrl());

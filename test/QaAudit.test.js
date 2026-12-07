@@ -39,10 +39,10 @@ test('VERSION is exactly 1.5.4 at the 1.5.4 release', () => {
 
 // --- frozen export surface: VERSION + the shipped members (20 members) --------
 
-test('LogN.js exports exactly VERSION + the twenty members (+ ETT_MAX_CAPACITY) at v1.5.0', () => {
+test('LogN.js exports exactly VERSION + the twenty members + the QuadHeap preset (+ ETT_MAX_CAPACITY)', () => {
     const exportedNames = Object.keys(LogNModule).sort();
-    assert.deepEqual(exportedNames, ['BinaryHeap', 'BinomialHeap', 'CartesianTree', 'ETT_MAX_CAPACITY', 'EulerTourTree', 'Fenwick', 'Fenwick2D', 'FibonacciHeap', 'LinkCutTree', 'MergeSortTree', 'MinMaxHeap', 'PairingHeap', 'PersistentSegTree', 'Scapegoat', 'SegmentTree', 'SegmentTree2D', 'SkipList', 'SortedArray', 'SplayTree', 'Treap', 'VERSION', 'WaveletTree'],
-        'LogN.js export surface drifted from the frozen surface (VERSION + the twenty members incl EulerTourTree + ETT_MAX_CAPACITY)');
+    assert.deepEqual(exportedNames, ['BinaryHeap', 'BinomialHeap', 'CartesianTree', 'ETT_MAX_CAPACITY', 'EulerTourTree', 'Fenwick', 'Fenwick2D', 'FibonacciHeap', 'LinkCutTree', 'MergeSortTree', 'MinMaxHeap', 'PairingHeap', 'PersistentSegTree', 'QuadHeap', 'Scapegoat', 'SegmentTree', 'SegmentTree2D', 'SkipList', 'SortedArray', 'SplayTree', 'Treap', 'VERSION', 'WaveletTree'],
+        'LogN.js export surface drifted from the frozen surface: VERSION + the twenty members + the QuadHeap preset (+ ETT_MAX_CAPACITY)');
     assert.equal(typeof VERSION, 'string');
     assert.equal(typeof LogNModule.BinaryHeap, 'function');
     assert.equal(typeof LogNModule.Fenwick, 'function');
@@ -64,6 +64,7 @@ test('LogN.js exports exactly VERSION + the twenty members (+ ETT_MAX_CAPACITY) 
     assert.equal(typeof LogNModule.CartesianTree, 'function');
     assert.equal(typeof LogNModule.LinkCutTree, 'function');
     assert.equal(typeof LogNModule.EulerTourTree, 'function');
+    assert.equal(typeof LogNModule.QuadHeap, 'function');
     assert.equal(typeof LogNModule.ETT_MAX_CAPACITY, 'number');
 });
 

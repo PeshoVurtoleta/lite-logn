@@ -8,13 +8,15 @@
  * import-audit.sh on the live LogN.js must end VERDICT CLEAN, and a copy with one global assignment
  * appended must end VERDICT DIRTY (a `G` record naming it); (h) RI-3: the eight BinaryHeap hot bodies
  * on test/v8/drv-binheap.mjs, each "1 match(es)" at its measured length, with teeth and controls (see
- * section (h) below).
+ * section (h) below); (i) the eight QuadHeap hot bodies on test/v8/drv-quadheap.mjs, same shape, plus the
+ * 460 / 920 inline budget (see section (i) below).
  *
  * Tier: DETERMINISTIC (bytecode length does not depend on tier-up timing). The maxima are a property
- * of ONE V8, so rows (d)-(f) and (h) (all but its heap-work layout control, which spawns node only
- * and runs on every node) are pinned to node v26.8.2 and skip with a reason elsewhere. Maxima were
+ * of ONE V8, so rows (d)-(f), (h) and (i) (all but the rows that read no length -- the heap-work layout
+ * controls, the (i) budget control and the drv-quadheap line -- which run on every node) are pinned to
+ * node v26.8.2 and skip with a reason elsewhere. Maxima were
  * MEASURED once in report mode (bytecode-budget --fn _lcgNext,_arcHash,alloc,free) on v26.8.2 and
- * equal the measured lengths. Only bytecode-budget --max (d), (h) and import-audit (g) are gates;
+ * equal the measured lengths. Only bytecode-budget --max (d), (h), (i) and import-audit (g) are gates;
  * the diff tools and code-size-diff are REPORTED (npm run v8:*), never part of npm test.
  *
  * Row (g) tier: DETERMINISTIC (import-audit's verdict is, per its llms.txt). The claim gated is
@@ -461,5 +463,147 @@ test('control (RI-3): heap-work.mjs exits 2 when the class is not laid out as th
         const good = run(2);
         assert.equal(good.status, 0, out(good));
         assert.equal(good.stdout, 'acc=' + BH_ACC + '\n');
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// ---- (i) QuadHeap bytecode budget --------------------------------------------------------------
+// QuadHeap is the 4-ary preset of BinaryHeap: its own class with its own eight hot bodies under the
+// same eight names. test/v8/drv-quadheap.mjs constructs QuadHeap only, so, as in (h), every row
+// asserts "1 match(es): N" with N spelled out. Maxima = the lengths MEASURED on v26.8.2 with
+// drv-quadheap.mjs in report mode (2026-12-07, LogN.js sha256/8 e8e0d2ae).
+// Budget held on top of the pin: each body <= 460 bytes (the tool's `single<=460` TurboFan line),
+// and the four bodies of a pop + push pair (pop -> _siftDownAt, push -> _siftUp) <= 920 together.
+// Tier: DETERMINISTIC. The rows that read a length are node v26.8.2 only (gateSkip); the budget
+// control, the drv-quadheap line and the layout control spawn node only (or nothing) and run on
+// every node. `acc` is arity-blind (QuadHeap prints BinaryHeap's BH_ACC), so the drv-quadheap line
+// alone cannot tell the class the driver built: the lengths do (_siftDown 314 here, 182 in (h)),
+// and heap-work's layout check does (exit 2). Fail-on-old: the staged 5df09a8 build of (h) has no
+// QuadHeap export, so the driver exits 2 and the gate reads NO-VERDICT, never WITHIN.
+const QH_DRIVER = join(ROOT, 'test', 'v8', 'drv-quadheap.mjs');
+const QH_MEASURED = { push: 185, pop: 84, changeKey: 221, remove: 201, _siftUp: 117, _siftUpAt: 129, _siftDown: 314, _siftDownAt: 326 };
+const QH_FNS = Object.keys(QH_MEASURED);
+const QH_SINGLE_MAX = 460;
+const QH_PAIR_MAX = 920;
+const QH_PAIR = ['pop', '_siftDownAt', 'push', '_siftUp'];
+function qhMax(delta) { return QH_FNS.map((f) => f + '=' + (QH_MEASURED[f] + delta)).join(','); }
+const QH_LINES = QH_FNS.map((f) => '  ' + f + ': 1 match(es): ' + QH_MEASURED[f]);
+// bhLines() of (h), reused: it reads the lines in BH_FNS order, which must be QH_FNS order
+function qhLines(r) {
+    assert.deepEqual(QH_FNS, BH_FNS, 'QuadHeap and BinaryHeap gate the same eight names in the same order');
+    return bhLines(r);
+}
+function qhPairSum(m) {
+    let sum = 0;
+    for (const f of QH_PAIR) sum += m[f];
+    return sum;
+}
+// '' when every length is an integer in [1, 460] and the pop + push pair sums to <= 920, else why
+function qhBudgetWhy(m) {
+    for (const f of QH_FNS) {
+        const n = m[f];
+        if (!(Number.isInteger(n) && n >= 1 && n <= QH_SINGLE_MAX)) return f + ' = ' + String(n) + ' is not an integer in [1, ' + QH_SINGLE_MAX + ']';
+    }
+    const sum = qhPairSum(m);
+    if (!(sum <= QH_PAIR_MAX)) return QH_PAIR.join(' + ') + ' = ' + sum + ' > ' + QH_PAIR_MAX;
+    return '';
+}
+// `node drv-quadheap.mjs <lib>`: the build is an explicit argument, the env carries no LOGN_LIB.
+// Returns the spawn result (bhAcc() of (h) is bound to drv-binheap.mjs and asserts exit 0).
+function qhRun(lib) {
+    const env = { ...process.env };
+    delete env.LOGN_LIB;
+    delete env.NODE_OPTIONS;
+    const r = spawnSync(process.execPath, [QH_DRIVER, lib], { encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL', cwd: ROOT, env });
+    assert.equal(r.error, undefined, String(r.error));
+    return r;
+}
+
+test('GATE (QuadHeap): bytecode-budget --max ' + qhMax(0) + ' on drv-quadheap.mjs exits 0, every name 1 match(es) at its measured length, each <= 460 and pop + _siftDownAt + push + _siftUp <= 920', { skip: gateSkip() }, () => {
+    const r = gate(qhMax(0), QH_DRIVER);
+    assert.equal(r.status, 0, out(r));
+    assert.match(out(r), /^VERDICT WITHIN$/m);
+    // exactly one match per name AND the exact length (--max alone is one-sided)
+    const lines = qhLines(r);
+    assert.deepEqual(lines, QH_LINES, out(r));
+    for (const f of QH_FNS) assert.match(out(r), new RegExp('^  ' + f + ': WITHIN ', 'm'));
+    // the budget, on the lengths the tool printed and on the constants
+    const got = {};
+    for (const line of lines) {
+        const m = line.match(/^  (\S+): 1 match\(es\): (\d+)$/);
+        got[m[1]] = Number(m[2]);
+    }
+    assert.deepEqual(got, QH_MEASURED);
+    assert.equal(qhBudgetWhy(got), '');
+    assert.equal(qhBudgetWhy(QH_MEASURED), '');
+    for (const f of QH_FNS) assert.ok(QH_MEASURED[f] <= 460, f + ' = ' + QH_MEASURED[f]);
+    assert.ok(QH_MEASURED.pop + QH_MEASURED._siftDownAt + QH_MEASURED.push + QH_MEASURED._siftUp <= 920);
+});
+
+test('budget (QuadHeap): the eight pinned lengths are each <= 460 and pop + _siftDownAt + push + _siftUp = 712 <= 920; 461, a missing name and a sum of 921 are refused', () => {
+    assert.equal(qhBudgetWhy(QH_MEASURED), '');
+    assert.equal(qhPairSum(QH_MEASURED), 712);
+    // must-fail controls: one body one byte over, a vanished name, and four legal bodies summing to 921
+    assert.equal(qhBudgetWhy({ ...QH_MEASURED, _siftDownAt: 461 }), '_siftDownAt = 461 is not an integer in [1, 460]');
+    assert.equal(qhBudgetWhy({ ...QH_MEASURED, _siftDown: undefined }), '_siftDown = undefined is not an integer in [1, 460]');
+    assert.equal(qhBudgetWhy({ ...QH_MEASURED, pop: 460, _siftDownAt: 460, push: 1, _siftUp: 1 }), 'pop + _siftDownAt + push + _siftUp = 922 > 920');
+    assert.equal(qhBudgetWhy({ ...QH_MEASURED, pop: 459, _siftDownAt: 460, push: 1, _siftUp: 1 }), 'pop + _siftDownAt + push + _siftUp = 921 > 920');
+    assert.equal(qhBudgetWhy({ ...QH_MEASURED, pop: 458, _siftDownAt: 460, push: 1, _siftUp: 1 }), '');
+});
+
+test('teeth (QuadHeap): every maximum - 1 (' + qhMax(-1) + ') exits 1 with 8 OVER', { skip: gateSkip() }, () => {
+    const r = gate(qhMax(-1), QH_DRIVER);
+    assert.equal(r.status, 1, out(r));
+    assert.match(out(r), /^VERDICT OVER$/m);
+    for (const f of QH_FNS) {
+        assert.match(out(r), new RegExp('^  ' + f + ': OVER -- length\\(s\\) ' + QH_MEASURED[f] + ' > max ' + (QH_MEASURED[f] - 1) + '$', 'm'));
+    }
+    assert.equal((out(r).match(/^  \S+: OVER /mg) || []).length, 8);
+    assert.equal((out(r).match(/^  \S+: WITHIN /mg) || []).length, 0);
+});
+
+test('drv-quadheap.mjs on the live LogN.js prints "drv-quadheap rounds=5 arity=4 acc=' + BH_ACC + '" (the BinaryHeap acc: acc is arity-blind)', () => {
+    const r = qhRun(join(ROOT, 'LogN.js'));
+    assert.equal(r.status, 0, out(r));
+    const m = String(r.stdout).match(/^drv-quadheap rounds=5 arity=4 acc=(-?\d+)\n$/);
+    assert.ok(m, 'no drv-quadheap line in: ' + out(r));
+    assert.equal(Number(m[1]), BH_ACC);
+});
+
+// what tells the arity apart: QuadHeap declared 2-ary is exit 2 with the layout line, never a number
+test('control (QuadHeap): heap-work.mjs exits 2 when QuadHeap is declared 2-ary and runs it as 4-ary', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-qh-layout-'));
+    try {
+        const f = join(tmp, 'drv-qh-arity.mjs');
+        writeFileSync(f, 'import { heapWork } from ' + JSON.stringify(pathToFileURL(BH_WORK).href) + ';\n' +
+            'import { QuadHeap } from ' + JSON.stringify(pathToFileURL(join(ROOT, 'LogN.js')).href) + ';\n' +
+            'const arity = Number(process.argv[2]);\n' +
+            'console.log(\'acc=\' + heapWork(\'drv-qh-arity\', QuadHeap, arity));\n');
+        const run = (arity) => spawnSync(process.execPath, [f, String(arity)], { encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL', cwd: tmp });
+        const bad = run(2);
+        assert.equal(bad.status, 2, out(bad));
+        assert.equal(bad.stdout, '');
+        assert.match(bad.stderr, /^drv-qh-arity: QuadHeap must be laid out 2-ary: layoutOf live min \/ max = 4 \/ 4, build min \/ max = 4 \/ 4 /);
+        const good = run(4);
+        assert.equal(good.status, 0, out(good));
+        assert.equal(good.stdout, 'acc=' + BH_ACC + '\n');
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('fail-on-old (QuadHeap): on the staged 5df09a8 build (git show, sha256-pinned) drv-quadheap.mjs exits 2 "does not export QuadHeap" and the gate reads NO-VERDICT', { skip: bhFrozenSkip() }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'logn-qh-frozen-'));
+    try {
+        const buf = bhGitShow().buf;
+        assert.equal(sha(buf), BH_REF_SHA256, 'git show ' + BH_REF + ':LogN.js bytes differ from the pin');
+        const f = join(tmp, 'LogN.js');
+        writeFileSync(f, buf);
+        const r = qhRun(f);
+        assert.equal(r.status, 2, out(r));
+        assert.equal(r.stdout, '');
+        assert.ok(r.stderr.includes('drv-quadheap: ' + pathToFileURL(f).href + ' does not export QuadHeap\n'), out(r));
+        // through the tool the same build is exit 2 NO-VERDICT: a missing class can never read WITHIN
+        const g = gate(qhMax(0), QH_DRIVER, { LOGN_LIB: f });
+        assert.equal(g.status, 2, out(g));
+        assert.match(out(g), /^VERDICT NO-VERDICT$/m);
+        assert.equal((out(g).match(/^  \S+: WITHIN /mg) || []).length, 0);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

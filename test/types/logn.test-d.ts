@@ -5,7 +5,7 @@
  * session appends a type-level assertion block for its class here. ASCII-only.
  */
 
-import { VERSION, BinaryHeap, Fenwick, SegmentTree, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, EulerTourTree, ETT_MAX_CAPACITY } from '../../LogN.js';
+import { VERSION, BinaryHeap, QuadHeap, Fenwick, SegmentTree, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, EulerTourTree, ETT_MAX_CAPACITY } from '../../LogN.js';
 
 // VERSION is a string.
 const v: string = VERSION;
@@ -43,6 +43,47 @@ new BinaryHeap(8, 'biggest');
 
 // @ts-expect-error -- push key must be a number.
 heap.push(1, 'x');
+
+// --- QuadHeap --------------------------------------------------------------
+const qh = new QuadHeap(1024, 'min');
+const qhDefault = new QuadHeap(1024); // kind defaults to 'min'
+void qhDefault;
+
+qh.push(3, 2.5);
+const qPopped: number | undefined = qh.pop();
+const qTop: number | undefined = qh.peek();
+const qTk: number | undefined = qh.topKey();
+const qKo: number | undefined = qh.keyOf(3);
+const qUndef: undefined extends ReturnType<QuadHeap['pop']> & ReturnType<QuadHeap['peek']> & ReturnType<QuadHeap['topKey']> & ReturnType<QuadHeap['keyOf']> ? true : never = true; void qUndef;
+const qPresent: boolean = qh.has(3);
+qh.changeKey(3, 1.0);
+const qRemoved: boolean = qh.remove(3);
+qh.clear();
+const qSz: number = qh.size;
+const qCap: number = qh.capacity;
+const qKind: 'min' | 'max' = qh.kind;
+const qArity: 4 = qh.arity;
+qh.forEach((id, key, self) => { void id; void key; const s: QuadHeap = self; void s; });
+for (const id of qh) { const i: number = id; void i; }
+const qBuilt: QuadHeap = QuadHeap.build('max', [0, 1], [4.0, 1.0], 16);
+void qPopped; void qTop; void qTk; void qKo; void qPresent; void qRemoved;
+void qSz; void qCap; void qKind; void qArity; void qBuilt;
+
+// @ts-expect-error -- kind must be 'min' | 'max'.
+new QuadHeap(8, 'biggest');
+
+// @ts-expect-error -- arity is readonly.
+qh.arity = 4;
+
+// @ts-expect-error -- BinaryHeap has no `arity`, so it is not assignable to QuadHeap.
+const notQuad: QuadHeap = new BinaryHeap(8);
+void notQuad;
+
+// @ts-expect-error -- the constructor takes at most two arguments.
+new QuadHeap(8, 'min', 4);
+
+// @ts-expect-error -- build takes exactly four arguments.
+QuadHeap.build('max', [0, 1], [4.0, 1.0], 16, 4);
 
 // --- Fenwick ---------------------------------------------------------------
 const fen = new Fenwick(1024);

@@ -98,7 +98,7 @@ async function main() {
         await import('@zakkster/lite-gc-profiler');
     const { createLeakTracker } = await import('@zakkster/lite-leak');
     // >>> WIRE: the members under test.
-    const { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } = await import('../LogN.js');
+    const { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap } = await import('../LogN.js');
 
     // Minor-GC (scavenge) counter for the G9 gate: transient boxes are young and
     // scavenged, so a scavenge delta is the instrument that sees them (measureAllocs
@@ -373,6 +373,16 @@ async function main() {
             ett.cut(15, 14);
             ett.link(15, 3);
             tracker.track(ett, noopRelease, 19 * CYCLES + i, { audit: true });
+            // A fresh QuadHeap per cycle (the 4-ary preset of BinaryHeap), exercised then
+            // dropped with the SAME op mix as the BinaryHeap cycle above. Same held-value
+            // contract: a QuadHeap owns only its three typed arrays, no external resource,
+            // so the no-op cleanup never defeats finalization.
+            const quad = new QuadHeap(64, (i & 1) ? 'max' : 'min');
+            for (let k = 0; k < 32; k++) quad.push(k, (k * 2654435761) & 0xffff);
+            quad.changeKey(0, 7);
+            quad.pop();
+            quad.remove(5);
+            tracker.track(quad, noopRelease, 20 * CYCLES + i, { audit: true });
         }
         return tracker.size();
     }
@@ -1265,6 +1275,40 @@ async function main() {
         ettk = (ettk + 1) | 0;
     };
 
+    // QuadHeap (the 4-ary preset of BinaryHeap): the SAME four lanes as the BinaryHeap block
+    // at the top of phase 2a, each as its OWN closure literal over its OWN instance, counter
+    // and accumulator, so the BinaryHeap call sites above stay monomorphic. One out-of-loop
+    // heap prefilled to capacity; each lane is a real hot op (or a size-preserving pair) that
+    // MUST allocate zero bytes.
+    const qinst = new QuadHeap(CAP, 'min');
+    for (let i = 0; i < CAP; i++) qinst.push(i, (i * 2654435761) & 0xffff);
+
+    let qtk = (VERSION.length | 0);
+    // push/pop churn: pop the extremum, push that id back -> steady full heap.
+    const stepQhPushPop = () => {
+        const id = qinst.pop();
+        qinst.push(id, (qtk * 2654435761) & 0xffff);
+        qtk = (qtk + 1) | 0;
+    };
+    // changeKey: reprioritize a resident id (heap stays full) -> auto-direction sift.
+    const stepQhChangeKey = () => {
+        qinst.changeKey(qtk & MASK, (qtk * 40503) & 0xffff);
+        qtk = (qtk + 1) | 0;
+    };
+    // remove + push back: addressable delete then re-insert -> steady full heap.
+    const stepQhRemove = () => {
+        const id = qtk & MASK;
+        if (qinst.remove(id)) qinst.push(id, (qtk * 2246822519) & 0xffff);
+        qtk = (qtk + 1) | 0;
+    };
+    // read mix: peek / topKey / keyOf / has folded into an int accumulator.
+    let qracc = 0;
+    const stepQhRead = () => {
+        const id = qtk & MASK;
+        qracc = (qracc + qinst.peek() + qinst.topKey() + qinst.keyOf(id) + (qinst.has(id) ? 1 : 0)) | 0;
+        qtk = (qtk + 1) | 0;
+    };
+
     // ---- G9: frac + p31 value-fill lanes, MINOR-GC gated (stage G, v1.4.0) --
     // The 1.3.0 audit's boxing defects fire only when a NON-Smi double crosses a
     // fold: F3 (LinkCutTree _pull), F4 (SegmentTree / SegmentTree2D / PersistentSeg-
@@ -1352,6 +1396,22 @@ async function main() {
     const stepG9WtFracQuantile = () => { const lo = g9k & 2047; g9acc = (g9acc + (g9WtFrac.quantile(lo, lo + 50, 3) | 0)) | 0; g9k = (g9k + 1) | 0; };
     const stepG9WtP31Quantile = () => { const lo = g9k & 2047; g9acc = (g9acc + (g9WtP31.quantile(lo, lo + 50, 3) | 0)) | 0; g9k = (g9k + 1) | 0; };
 
+    // QuadHeap: push/pop over frac / p31 keys and changeKey over frac keys. The key is read from
+    // a Float64Array slot and handed straight to push / changeKey; pop returns an id (a Smi) and
+    // only ids are folded into g9acc, so the lane body itself sinks no double. One full heap per
+    // lane (4096 resident ids): push/pop re-inserts the popped id, so every id stays resident and
+    // changeKey never meets a non-member. The changeKey key index is offset by the pass number
+    // (g9k >> 12, times an odd step), so an id gets a DIFFERENT key on every pass -- a fixed
+    // id -> key map would make every pass after the first a no-sift no-op. Budget k=0 (the
+    // ROADMAP ZERO, 2): in this normal-tier process push / changeKey and the _siftUp / _siftDown
+    // they hand the key to inline into the lane, so no key double crosses a non-inlined call and
+    // the lanes read 0 scavenges -- one box per op would read oneBox and fail.
+    function g9MakeQuad(vals) { const h = new QuadHeap(4096, 'min'); for (let i = 0; i < 4096; i++) h.push(i, vals[i]); return h; }
+    const g9QhFrac = g9MakeQuad(g9Frac), g9QhP31 = g9MakeQuad(g9P31), g9QhCk = g9MakeQuad(g9Frac);
+    const stepG9QhFracPushPop = () => { const id = g9QhFrac.pop(); g9QhFrac.push(id, g9Frac[g9k & G9MASK]); g9acc = (g9acc + id) | 0; g9k = (g9k + 1) | 0; };
+    const stepG9QhP31PushPop = () => { const id = g9QhP31.pop(); g9QhP31.push(id, g9P31[g9k & G9MASK]); g9acc = (g9acc + id) | 0; g9k = (g9k + 1) | 0; };
+    const stepG9QhFracChangeKey = () => { const id = g9k & G9MASK; g9QhCk.changeKey(id, g9Frac[(g9k + (g9k >> 12) * 1031) & G9MASK]); g9acc = (g9acc + id) | 0; g9k = (g9k + 1) | 0; };
+
     // CONTROL (teeth): a lane that MUST allocate RETAINED bytes -- measureAllocs
     // reports per-call RETAINED heap growth (min over batches), so the control
     // pushes into a live array that grows every call. The instrument has to report
@@ -1366,6 +1426,7 @@ async function main() {
 
     let allocBytes = 0;
     for (const step of [stepPushPop, stepChangeKey, stepRemove, stepRead,
+        stepQhPushPop, stepQhChangeKey, stepQhRemove, stepQhRead,
         stepUpdate, stepPrefix, stepAt, stepRangeSum, stepSet,
         stepSegUpdate, stepSegQuery, stepSegAt,
         stepSlGet, stepSlSet, stepSlDelete, stepSlSuccessor,
@@ -1447,6 +1508,8 @@ async function main() {
         ['PST.update[frac]', stepG9PstFracUpdate, 1], ['PST.update[p31]', stepG9PstP31Update, 1],
         ['Treap.successor[frac]', stepG9TreapFracSucc, 1], ['Treap.successor[p31]', stepG9TreapP31Succ, 1],
         ['WaveletTree.quantile[frac]', stepG9WtFracQuantile, 1], ['WaveletTree.quantile[p31]', stepG9WtP31Quantile, 1],
+        ['QuadHeap.push/pop[frac]', stepG9QhFracPushPop, 0], ['QuadHeap.push/pop[p31]', stepG9QhP31PushPop, 0],
+        ['QuadHeap.changeKey[frac]', stepG9QhFracChangeKey, 0],
         ['ETT.setValue[frac]', stepG9EttFracSetValue, 1], ['ETT.setValue[p31]', stepG9EttP31SetValue, 1],
         ['ETT.subtreeAggregate[frac]', stepG9EttFracSubtreeAgg, 1], ['ETT.componentAggregate[frac]', stepG9EttFracComponentAgg, 1]]) {
         const scav = await countG9(step);
@@ -1504,6 +1567,7 @@ async function main() {
     if (ctacc === 0x7fffffff) throw new Error('unreachable'); // keep ctacc live
     if (lctacc === 0x7fffffff) throw new Error('unreachable'); // keep lctacc live
     if (ettacc === 0x7fffffff) throw new Error('unreachable'); // keep ettacc live
+    if (qracc === 0x7fffffff) throw new Error('unreachable'); // keep qracc live
     const allocOk = allocBytes === 0;
 
     // The control MUST be detected as allocating (teeth). If it reads 0, the
@@ -1702,6 +1766,12 @@ async function main() {
         if ((i & 15) === 0) sink = (sink + (ett.connected(i & MASK, (i * 2246822519) & MASK) ? 1 : 0)) | 0;
         if ((i & 31) === 0) ett.setValue(i & MASK, i & 0xffff);
         if ((i & 63) === 0) { const x = 1 + (i & (MASK >> 1)); const p = x >> 1; ett.cut(x, p); ett.link(x, p); }
+        // QuadHeap churn: the SAME mix as the BinaryHeap lines at the top of this loop, on the
+        // out-of-loop 4-ary heap -- push/pop every op, a changeKey every 8th, a remove+push
+        // every 64th. Steady full heap, zero alloc.
+        { const qid = qinst.pop(); qinst.push(qid, (i * 2654435761) & 0xffff); sink = (sink + qid) | 0; }
+        if ((i & 7) === 0) qinst.changeKey(i & MASK, (i * 40503) & 0xffff);
+        if ((i & 63) === 0) { const rid = i & MASK; if (qinst.remove(rid)) qinst.push(rid, i & 0xffff); }
         if ((i & 8191) === 0) {
             gc.sampleHeap(performance.now(), process.memoryUsage().heapUsed);
         }
@@ -1760,6 +1830,9 @@ async function main() {
     const abEtt = new EulerTourTree(1024, 'sum');
     for (let i = 0; i < 1024; i++) abEtt.setValue(i, (i * 2654435761) & 0xffff);
     for (let i = 1; i < 1024; i++) abEtt.link(i, i - 1);   // a chain 0-1-...-1023 (1023 edges, 2046 arcs)
+    // QuadHeap: ONE reused 4-ary heap, the same fill / clear soak as abHeap -- its three typed
+    // arrays are fixed at construction, so no fill/clear cycle allocates a new backing store.
+    const abQuad = new QuadHeap(1024, 'min');
     // A reused two-heap arena for the conservation-ACROSS-MELD soak (one backing store, so
     // arrayBuffers stay flat). The donor is refreshed in place each round (white-box) so the
     // consumed-fails-closed contract does not force a fresh allocation per soak cycle.
@@ -2026,6 +2099,9 @@ async function main() {
             const a = abEtt.subtreeAggregate(i, i - 1);
             if (!Number.isFinite(a)) conservationOk = false;
         }
+        // QuadHeap: fill to capacity then clear, on the one reused heap (same soak as abHeap).
+        for (let i = 0; i < 1024; i++) abQuad.push(i, (i * 2654435761) & 0xffff);
+        abQuad.clear();
     }
     globalThis.gc();
     const abAfter = process.memoryUsage().arrayBuffers;
@@ -2048,7 +2124,7 @@ async function main() {
         ' maxMs=' + s2.gc.maxMs.toFixed(2) +
         ' | alloc=' + allocBytes + ' B/op' +
         ' | ' + (ok ? 'ok' : 'FAIL') +
-        ' (BinaryHeap + Fenwick + SegmentTree + SkipList + Treap + Scapegoat + MinMaxHeap + SplayTree + BinomialHeap + PairingHeap + FibonacciHeap + Fenwick2D + SegmentTree2D + SortedArray + PersistentSegTree + MergeSortTree + WaveletTree + CartesianTree + LinkCutTree + EulerTourTree; control=' + controlBytes + ' B/op sink=' + sink +
+        ' (BinaryHeap + QuadHeap + Fenwick + SegmentTree + SkipList + Treap + Scapegoat + MinMaxHeap + SplayTree + BinomialHeap + PairingHeap + FibonacciHeap + Fenwick2D + SegmentTree2D + SortedArray + PersistentSegTree + MergeSortTree + WaveletTree + CartesianTree + LinkCutTree + EulerTourTree; control=' + controlBytes + ' B/op sink=' + sink +
         ' abGrowth=' + abDelta + ' conservation=' + (conservationOk ? 'ok' : 'FAIL') + ')');
 
     // G9: frac / p31 value-fill lanes, MINOR-GC gated, S7k per-lane k budgets.

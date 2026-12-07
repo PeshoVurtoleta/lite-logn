@@ -78,6 +78,7 @@ export const VERSION = '1.5.4';
 // CartesianTree     -- static range-minimum tree via binary-lifting LCA  (BELOW)
 // LinkCutTree       -- dynamic-topology link-cut tree, amortized-O(log n) path folds  (BELOW)
 // EulerTourTree     -- dynamic-connectivity Euler-tour tree, expected-O(log n) subtree / component folds  (BELOW)
+// QuadHeap          -- 4-ary PRESET of BinaryHeap, same surface; not a twenty-first member  (BELOW)
 
 /** Max heap capacity: slot indices 0..cap-1 must fit the Int32Array _pos map. */
 const BH_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
@@ -9761,5 +9762,447 @@ export class EulerTourTree {
     _badKind(kind) {
         throw new RangeError(
             '[lite-logn] EulerTourTree kind must be "min", "max", "sum" or "gcd", got ' + String(kind));
+    }
+}
+
+/**
+ * A 4-ary PRESET of BinaryHeap: the same indexed (addressable) priority queue with the same
+ * surface, fail-closed rules and throw texts (class name aside), plus a read-only `arity` (4).
+ * It is a preset of BinaryHeap, not a twenty-first member. A standalone class with its own copy
+ * of every method: it does not inherit from BinaryHeap and BinaryHeap is unchanged by it.
+ *
+ * Layout: children of slot i are 4i+1..4i+4, parent (i-1)>>2, root at slot 0. The storage
+ * (`_key` / `_id` / `_pos`, -1 == absent), the hole-punching sift, the ID contract and the fixed
+ * capacity are BinaryHeap's (see its comment above).
+ *
+ * Bound: O(log n) worst case with log_4 n levels (half of BinaryHeap's); pop up to 4 compares
+ * per level (same total), push / changeKey-up 1 per level (half).
+ *
+ * Order caveat: forEach / iterator order is heap-array order, unspecified, and DIFFERENT from
+ * BinaryHeap's for the same inputs. The pop KEY sequence is equal; ids differ only among equal
+ * keys (ties are not broken by id).
+ */
+export class QuadHeap {
+    /**
+     * @param {number} capacity        exact max live entries; integer in [1, 2^31-1].
+     * @param {'min'|'max'} [kind]      the frozen extreme this heap reports (default 'min').
+     */
+    constructor(capacity, kind = 'min') {
+        // typeof guard BEFORE coercion (Number.isInteger is Symbol/BigInt-safe).
+        if (typeof capacity !== 'number' || !Number.isInteger(capacity) ||
+            capacity < 1 || capacity > BH_MAX_CAPACITY) {
+            throw new RangeError(
+                '[lite-logn] QuadHeap capacity must be an integer in [1, 2^31-1], got ' +
+                String(capacity));
+        }
+        if (kind !== 'min' && kind !== 'max') {
+            throw new RangeError(
+                '[lite-logn] QuadHeap kind must be "min" or "max", got ' + String(kind));
+        }
+        this._key = new Float64Array(capacity); // key at each heap slot
+        this._id = new Uint32Array(capacity);   // entity id at each heap slot
+        this._pos = new Int32Array(capacity);   // id -> slot; -1 == absent
+        this._pos.fill(-1);                      // slot 0 is valid: null is not zero
+        this._cap = capacity;                    // exact fixed capacity
+        this._n = 0;                             // live entries (heap size)
+        this._min = kind === 'min';              // ctor-frozen hot compare flag
+        this._version = 0;                       // S5: bumped on every mutation; iterators stamp it
+    }
+
+    /** Live entry count. O(1). */
+    get size() { return this._n; }
+
+    /** The fixed capacity this heap was sized for. O(1). */
+    get capacity() { return this._cap; }
+
+    /** The frozen extreme this heap reports, 'min' or 'max'. O(1). */
+    get kind() { return this._min ? 'min' : 'max'; }
+
+    /** The branching factor of this preset: always 4 (a prototype getter, no instance field). O(1). */
+    get arity() { return 4; }
+
+    /**
+     * Insert entity `id` with priority `key`. O(log n). Fails closed: an
+     * out-of-range id, an already-present id (no silent overwrite), a non-finite /
+     * non-number key, or a full heap each throw `[lite-logn]` as a no-op.
+     * @param {number} id   integer in [0, capacity), not already present
+     * @param {number} key  a finite number
+     */
+    push(id, key) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= this._cap) {
+            return this._badId(id);
+        }
+        if (typeof key !== 'number' || !Number.isFinite(key)) return this._badKey(key);
+        if (this._pos[id] !== -1) return this._dup(id);
+        const n = this._n;
+        if (n === this._cap) return this._full();
+        this._n = n + 1;
+        this._version = (this._version + 1) | 0;  // S5
+        this._siftUp(n, key, id);
+    }
+
+    /**
+     * Remove and return the entity id at the extremum (min or max per kind), or
+     * `undefined` if empty (never throws on empty). O(log n).
+     * @returns {number|undefined}
+     */
+    pop() {
+        const n = this._n;
+        if (n === 0) return undefined;
+        const top = this._id[0];
+        this._pos[top] = -1;
+        const last = n - 1;
+        this._n = last;
+        this._version = (this._version + 1) | 0;  // S5
+        // F15: pass the SLOT `last`; the sift reads the key double INSIDE, so no double crosses
+        // the (non-inlined) helper boundary and boxes on a p31 / fractional key.
+        if (last > 0) this._siftDownAt(0, last);
+        return top;
+    }
+
+    /** The entity id at the extremum, or `undefined` if empty. Read-only. O(1). */
+    peek() { return this._n === 0 ? undefined : this._id[0]; }
+
+    /** The key at the extremum (root), or `undefined` if empty. O(1). */
+    topKey() { return this._n === 0 ? undefined : this._key[0]; }
+
+    /**
+     * The key currently associated with `id`, or `undefined` if id is not in the
+     * heap. O(1). An out-of-range id still throws.
+     * @param {number} id
+     * @returns {number|undefined}
+     */
+    keyOf(id) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= this._cap) {
+            return this._badId(id);
+        }
+        const slot = this._pos[id];
+        return slot === -1 ? undefined : this._key[slot];
+    }
+
+    /**
+     * True iff `id` is currently in the heap. O(1). An out-of-range id throws.
+     * @param {number} id
+     * @returns {boolean}
+     */
+    has(id) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= this._cap) {
+            return this._badId(id);
+        }
+        return this._pos[id] !== -1;
+    }
+
+    /**
+     * Reprioritize a present entity to `newKey`, auto-directing the sift. O(log n).
+     * Compares the new key against the current parent to pick the single direction
+     * that can violate order (up XOR down), then sifts that way with hole-punching.
+     * Fails closed: a non-member id throws `[lite-logn]` (never a silent no-op); an
+     * out-of-range id or non-finite key throws.
+     * @param {number} id      integer in [0, capacity), currently present
+     * @param {number} newKey  a finite number
+     */
+    changeKey(id, newKey) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= this._cap) {
+            return this._badId(id);
+        }
+        if (typeof newKey !== 'number' || !Number.isFinite(newKey)) return this._badKey(newKey);
+        const slot = this._pos[id];
+        if (slot === -1) return this._notMember(id);
+        this._version = (this._version + 1) | 0;  // S5
+        if (slot > 0) {
+            const pk = this._key[(slot - 1) >> 2];
+            if (this._min ? (newKey < pk) : (newKey > pk)) {
+                this._siftUp(slot, newKey, id);
+                return;
+            }
+        }
+        this._siftDown(slot, newKey, id);
+    }
+
+    /**
+     * Remove entity `id`. O(log n). Idempotent: returns false if id is absent (no
+     * throw), true if it was present and removed. The last entry fills the vacated
+     * slot and sifts the single direction that can violate order. An out-of-range
+     * id throws.
+     * @param {number} id
+     * @returns {boolean}
+     */
+    remove(id) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= this._cap) {
+            return this._badId(id);
+        }
+        const slot = this._pos[id];
+        if (slot === -1) return false;
+        this._pos[id] = -1;
+        const last = this._n - 1;
+        this._n = last;
+        this._version = (this._version + 1) | 0;  // S5
+        if (slot !== last) {
+            // F15: choose the sift direction from the last element's key (read here, no boundary
+            // crossing), then pass the SLOT `last` -- the sift reads the key double INSIDE.
+            const mk = this._key[last];
+            if (slot > 0) {
+                const pk = this._key[(slot - 1) >> 2];
+                if (this._min ? (mk < pk) : (mk > pk)) {
+                    this._siftUpAt(slot, last);
+                    return true;
+                }
+            }
+            this._siftDownAt(slot, last);
+        }
+        return true;
+    }
+
+    /** Empty the heap. O(capacity) cold path (resets size + the reverse map). */
+    clear() {
+        this._n = 0;
+        this._pos.fill(-1);
+        this._version = (this._version + 1) | 0;  // S5
+    }
+
+    /**
+     * Visit every live (id, key) pair in UNSPECIFIED (heap-array) order -- NOT
+     * sorted / pop order. O(n) cold scan, allocation-free (pass a hoisted callback).
+     * The callback must NOT mutate the heap (push / pop / changeKey / remove / clear);
+     * doing so is unsupported (unlike the iterator, forEach does not version-check).
+     * @param {(id:number, key:number, heap:QuadHeap)=>void} fn
+     */
+    forEach(fn) {
+        const id = this._id, key = this._key, n = this._n;
+        for (let i = 0; i < n; i++) fn(id[i], key[i], this);
+    }
+
+    /**
+     * Iterate live entity ids in UNSPECIFIED (heap-array) order -- NOT sorted. The
+     * one documented per-protocol allocator (a {value, done} per step); use forEach
+     * for the alloc-free scan. S5: captures the `_version` stamp and throws `[lite-logn]`
+     * if the heap is mutated mid-iteration (fail closed -- never a silently corrupt walk).
+     */
+    *[Symbol.iterator]() {
+        const id = this._id, n = this._n, v = this._version;
+        for (let i = 0; i < n; i++) {
+            if (this._version !== v) {
+                throw new Error('[lite-logn] QuadHeap mutated during iteration');
+            }
+            yield id[i];
+        }
+    }
+
+    /**
+     * Floyd O(n) bulk build: load every (ids[i], keys[i]) pair then heapify
+     * bottom-up in O(n), rather than n individual O(log n) pushes. COLD path;
+     * fails closed on any violation (duplicate / out-of-range id, non-finite key,
+     * count > capacity) before the heap is usable.
+     * @param {'min'|'max'} kind
+     * @param {ArrayLike<number>} ids   unique integers in [0, capacity)
+     * @param {ArrayLike<number>} keys  finite numbers, keys.length === ids.length
+     * @param {number} capacity
+     * @returns {QuadHeap}
+     */
+    static build(kind, ids, keys, capacity) {
+        const heap = new QuadHeap(capacity, kind);
+        if (ids == null || keys == null ||
+            typeof ids.length !== 'number' || typeof keys.length !== 'number') {
+            throw new TypeError('[lite-logn] QuadHeap.build needs array-like ids and keys');
+        }
+        const count = ids.length;
+        if (keys.length !== count) {
+            throw new RangeError(
+                '[lite-logn] QuadHeap.build ids/keys length mismatch (' +
+                count + ' vs ' + keys.length + ')');
+        }
+        if (count > capacity) {
+            throw new RangeError(
+                '[lite-logn] QuadHeap.build count ' + count + ' exceeds capacity ' + capacity);
+        }
+        const K = heap._key, I = heap._id, P = heap._pos;
+        for (let i = 0; i < count; i++) {
+            const id = ids[i];
+            if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= capacity) {
+                throw new RangeError(
+                    '[lite-logn] QuadHeap.build id must be an integer in [0, capacity), got ' +
+                    String(id));
+            }
+            const key = keys[i];
+            if (typeof key !== 'number' || !Number.isFinite(key)) {
+                throw new TypeError(
+                    '[lite-logn] QuadHeap.build key must be a finite number, got ' + String(key));
+            }
+            if (P[id] !== -1) {
+                throw new RangeError('[lite-logn] QuadHeap.build duplicate id ' + id);
+            }
+            K[i] = key;
+            I[i] = id;
+            P[id] = i;
+        }
+        heap._n = count;
+        // Floyd: sift down every internal node, deepest-first. O(n). The start index is the
+        // parent of the last slot; below two entries it is -1 and nothing runs.
+        for (let i = (count - 2) >> 2; i >= 0; i--) heap._siftDown(i, K[i], I[i]);
+        return heap;
+    }
+
+    // ---- private hole-punching sift (hot bodies) ---------------------------
+    // 4-ary layout: children of slot i are 4i+1..4i+4, parent (i-1)>>2, root at slot 0.
+    // Sift-down index bounds (n <= 2^31-1): `lim` is the first childless slot, at most 2^29, so
+    // the first child of a hole below it is <= n - 1; the scan index never exceeds n; n3 >= -3.
+    // No index expression leaves int32, so the walk cannot wrap at the capacity ceiling.
+
+    /**
+     * Walk the hole UP from `hole`, pulling each larger (min) / smaller (max)
+     * parent down one level, then drop (key, id) into the settled hole. One write
+     * per level; `_pos` updated for every shifted id and for the placed id.
+     * @private
+     */
+    _siftUp(hole, key, id) {
+        const K = this._key, I = this._id, P = this._pos, min = this._min;
+        while (hole > 0) {
+            const parent = (hole - 1) >> 2;
+            const pk = K[parent];
+            if (min ? (key >= pk) : (key <= pk)) break;
+            K[hole] = pk;
+            const pid = I[parent];
+            I[hole] = pid;
+            P[pid] = hole;
+            hole = parent;
+        }
+        K[hole] = key;
+        I[hole] = id;
+        P[id] = hole;
+    }
+
+    /**
+     * Walk the hole DOWN from `hole`, pulling the extreme child up one level, then
+     * drop (key, id) into the settled hole. One write per level; `_pos` updated for
+     * every shifted id and for the placed id. Bound is the current `_n`.
+     * @private
+     */
+    /**
+     * @private F15 slot form of `_siftUp`: the moving (key, id) is read from slot `src` INSIDE the
+     * loop, so ONLY the Smi slot index crosses this helper's boundary -- a p31 / fractional key never
+     * boxes. Used by `remove`. (Same body as `_siftUp`, sourcing key/id from the slot.)
+     */
+    _siftUpAt(hole, src) {
+        const K = this._key, I = this._id, P = this._pos, min = this._min;
+        const key = K[src], id = I[src];       // read INSIDE -- no double at the call boundary
+        while (hole > 0) {
+            const parent = (hole - 1) >> 2;
+            const pk = K[parent];
+            if (min ? (key >= pk) : (key <= pk)) break;
+            K[hole] = pk;
+            const pid = I[parent];
+            I[hole] = pid;
+            P[pid] = hole;
+            hole = parent;
+        }
+        K[hole] = key;
+        I[hole] = id;
+        P[id] = hole;
+    }
+
+    /**
+     * @private F15 slot form of `_siftDown`: reads the moving (key, id) from slot `src` INSIDE the
+     * loop, so a p31 / fractional key never boxes across this non-inlined helper. Used by `pop` and
+     * `remove`. (Same body as `_siftDown`, sourcing key/id from the slot.)
+     */
+    _siftDownAt(hole, src) {
+        const K = this._key, I = this._id, P = this._pos, min = this._min;
+        const key = K[src], id = I[src];       // read INSIDE -- no double at the call boundary
+        const n = this._n;
+        const lim = ((n - 2) >> 2) + 1;        // first childless slot (0 when n < 2)
+        const n3 = n - 3;                      // four children exist iff the first is below n3
+        while (hole < lim) {
+            let child = (hole << 2) + 1;       // first of up to four children
+            let ck = K[child];
+            let c = child + 1;
+            if (child < n3) {                  // fast path: three straight compares
+                let x = K[c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                x = K[++c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                x = K[++c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+            } else {                           // bounded tail: one to three children
+                for (; c < n; c++) {
+                    const x = K[c];
+                    if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                }
+            }
+            if (min ? (key <= ck) : (key >= ck)) break;
+            K[hole] = ck;
+            const cid = I[child];
+            I[hole] = cid;
+            P[cid] = hole;
+            hole = child;
+        }
+        K[hole] = key;
+        I[hole] = id;
+        P[id] = hole;
+    }
+
+    _siftDown(hole, key, id) {
+        const K = this._key, I = this._id, P = this._pos, min = this._min;
+        const n = this._n;
+        const lim = ((n - 2) >> 2) + 1;        // first childless slot (0 when n < 2)
+        const n3 = n - 3;                      // four children exist iff the first is below n3
+        while (hole < lim) {
+            let child = (hole << 2) + 1;       // first of up to four children
+            let ck = K[child];
+            let c = child + 1;
+            if (child < n3) {                  // fast path: three straight compares
+                let x = K[c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                x = K[++c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                x = K[++c];
+                if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+            } else {                           // bounded tail: one to three children
+                for (; c < n; c++) {
+                    const x = K[c];
+                    if (min ? (x < ck) : (x > ck)) { child = c; ck = x; }
+                }
+            }
+            if (min ? (key <= ck) : (key >= ck)) break;
+            K[hole] = ck;
+            const cid = I[child];
+            I[hole] = cid;
+            P[cid] = hole;
+            hole = child;
+        }
+        K[hole] = key;
+        I[hole] = id;
+        P[id] = hole;
+    }
+
+    // ---- cold path only: throw builders (string concat off the hot body) ---
+
+    /** @private */
+    _badId(id) {
+        throw new RangeError(
+            '[lite-logn] QuadHeap id must be an integer in [0, ' + this._cap + '), got ' +
+            String(id));
+    }
+
+    /** @private */
+    _badKey(key) {
+        throw new TypeError(
+            '[lite-logn] QuadHeap key must be a finite number, got ' + String(key));
+    }
+
+    /** @private */
+    _dup(id) {
+        throw new RangeError(
+            '[lite-logn] QuadHeap id ' + id + ' already present (no silent overwrite)');
+    }
+
+    /** @private */
+    _full() {
+        throw new RangeError('[lite-logn] QuadHeap full (capacity ' + this._cap + ')');
+    }
+
+    /** @private */
+    _notMember(id) {
+        throw new RangeError(
+            '[lite-logn] QuadHeap.changeKey: id ' + id + ' is not in the heap');
     }
 }
