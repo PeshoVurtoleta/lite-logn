@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-08
+
 ### Added
 
 - `QuadHeap` (`LogN.js`, `LogN.d.ts`): a standalone 4-ary preset of `BinaryHeap`. It is a second
@@ -1510,7 +1512,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.4...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.4...v1.6.0
 [1.5.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/PeshoVurtoleta/lite-logn/releases/tag/v1.5.2
