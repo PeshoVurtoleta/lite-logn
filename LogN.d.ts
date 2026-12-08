@@ -980,9 +980,9 @@ export class EulerTourTree {
  * The 4-ary PRESET of BinaryHeap: same surface and same fail-closed contract
  * (every bad id / key / capacity / kind throws), plus `arity`. The children of
  * slot i are 4i+1..4i+4. O(log n) worst case with log_4 n levels (half of
- * BinaryHeap's). forEach / iterator order is heap-array order, unspecified, and
- * differs from BinaryHeap's for the same inputs; the pop order is equal except
- * among equal keys. A standalone class, not a subclass of BinaryHeap.
+ * BinaryHeap's). forEach / iterator order is heap-array order, unspecified and
+ * can differ from BinaryHeap's for the same inputs; the pop order is equal
+ * except among equal keys. A standalone class, not a subclass of BinaryHeap.
  */
 export class QuadHeap {
     /** @param capacity exact max live entries; integer in [1, 2^31-1].
