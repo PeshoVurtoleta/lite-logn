@@ -61,7 +61,7 @@ The roster (one member per session, each landing append-only):
   member), standalone, same surface and same throws. O(log n) worst case with
   log_4 n levels (half of BinaryHeap's); pop up to 4 compares per level (same
   total), push / changeKey-up 1 per level (half). forEach / iterator order is
-  heap-array order, unspecified, and DIFFERENT from BinaryHeap's for the same
+  heap-array order, unspecified and can differ from BinaryHeap's for the same
   inputs; the pop KEY sequence is equal, ids differ only among equal keys.
 - Fenwick / BIT (v0.2.0) -- BOTH point-update AND prefix-sum in O(log n) over a
   single flat `Float64Array` via the lowest-set-bit walk (`i & -i`); rangeSum is
@@ -453,8 +453,8 @@ The roster (one member per session, each landing append-only):
   - `new QuadHeap(capacity, kind = 'min')` -- same arguments as BinaryHeap.
   - `arity` getter -> 4 (readonly); every other member is BinaryHeap's.
   - `QuadHeap.build(kind, ids, keys, capacity)` -> QuadHeap. Floyd O(n) bulk build.
-  - `forEach(fn)` / `[Symbol.iterator]()` order is heap-array order, unspecified,
-    and different from BinaryHeap's for the same inputs; the pop key sequence is equal.
+  - `forEach(fn)` / `[Symbol.iterator]()` order is heap-array order, unspecified
+    and can differ from BinaryHeap's for the same inputs; the pop key sequence is equal.
 
 - `Fenwick` -- class. A Fenwick tree (Binary Indexed Tree): BOTH point-update AND
   prefix-sum in O(log n) over a single flat `Float64Array` via the lowest-set-bit

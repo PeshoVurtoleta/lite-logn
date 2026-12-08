@@ -271,8 +271,8 @@ in the user's own candidate list (2026-09-15) as the authoritative input.**
 | Structure       | Headline op(s)                          | Bound              | Note |
 |-----------------|-----------------------------------------|--------------------|------|
 | NodePool        | alloc / free                            | O(1)               | The pointer-free index node allocator (free-list + optional generational handles) the skip list / treap / BST reuse. This is [[lite-o1]]'s `SlotPool` / lite-arena's Arena -- reconcile, cross-link, do NOT fork (section 6). Substrate, not a headline O(log n) member. |
-| DaryHeap        | push / popMin                           | O(log_d n) worst-case | d-ary heap: shallower tree, fewer sift levels, better cache and faster decrease-key. Likely a BinaryHeap preset (`arity` option) rather than a separate member. |
-| DaryHeapPreset  | push / popMin                           | O(log_d n) worst-case | (see DaryHeap above) -- a `BinaryHeap({arity:d})` preset, not a separate class. |
+| DaryHeap        | push / popMin                           | O(log_d n) worst-case | d-ary heap: shallower tree, fewer sift levels, better cache and faster decrease-key. Likely a BinaryHeap preset (`arity` option) rather than a separate member. (superseded: ADR 0023) |
+| DaryHeapPreset  | push / popMin                           | O(log_d n) worst-case | (see DaryHeap above) -- a `BinaryHeap({arity:d})` preset, not a separate class. (superseded: ADR 0023) |
 | BinomialHeap    | push / popMin / meld                    | O(log n) worst-case | Forest of binomial trees; O(log n) MELD of two heaps (an array heap cannot meld cheaply). The clean, WORST-CASE mergeable heap -- the honest baseline the fancier melding heaps are measured against. Pointer-free node-pool member. |
 | PairingHeap     | push / popMin / decreaseKey / meld      | O(log n) amortized (decreaseKey o(log n) conjectured) | The practical self-adjusting mergeable heap: dead-simple to implement, superb in practice, and its decrease-key is famously fast-but-subtle to bound. The honest "great measured constants, delicate amortized analysis -- here is the witness, not a promise" member. |
 | FibonacciHeap   | push / popMin / decreaseKey / meld      | popMin O(log n) amortized; decreaseKey / push / meld O(1) amortized | The textbook Dijkstra/Prim optimum: O(1) amortized decrease-key is what makes the classic shortest-path bound. Routed HERE from [[lite-o1]] (it is amortized-log, not constant). Old but gold, heavy, and the honest teaching case for "asymptotically optimal, often beaten in practice by a pairing heap" -- ship with the caveat measured. |
@@ -575,7 +575,7 @@ lite-o1; the first demo shows steady-state ops + the logarithmic-growth witness.
 6. Move into Tier 2: Treap / Scapegoat (the balanced BST pair), OrderStatTree, IndexedHeap (decrease-key
    for Dijkstra/A\*), SortedArray (the amortized member), MinMaxHeap (the DEPQ), SplayTree (the
    self-adjusting/working-set member) -- one concept per release.
-7. Keep Tier 3 as presets/substrate (DaryHeap as a `BinaryHeap({arity})` preset, Fenwick2D as a Fenwick
+7. Keep Tier 3 as presets/substrate (DaryHeap as a `BinaryHeap({arity})` preset (superseded: ADR 0023), Fenwick2D as a Fenwick
    preset, NodePool as shared substrate) and the mergeable-heap family (BinomialHeap -> PairingHeap ->
    FibonacciHeap, the worst-case -> practical -> textbook-optimal progression) plus IntervalTree /
    WeightBalanced on the research track until each earns a standalone slot.
@@ -866,6 +866,8 @@ shape:
 - **Projected, not shown on lite-logn's code:** an `arity: 4` option gains
   ~1.2-1.35x at >= 1e6, with a small-n regression. It would be an option,
   not a new default.
+  *Note, 2026-12-08:* NOT REPRODUCED as projected on the tuned code, 2026-12-06 (LEDGER #66); shipped in
+  1.6.0 as the class `QuadHeap`, not an option (ADR 0023).
 
 ### 14.4 E4 a filter in front of an index (absent-key rejection)
 
@@ -893,7 +895,7 @@ rules out a "filter + ordered index" combination as a speed member.
 
 The witness already gates SkipList `set` over the cache-resident
 2^9..2^14 window "so the fit sees the structural level count, not DRAM
-latency" (`test/witness.mjs:173-176, 595`). That is honest gating. The
+latency" (`test/witness.mjs`, the SkipList sweep comments). That is honest gating. The
 matching disclosure is a **published, ungated random-access curve beyond the
 gated window** (1e5 -> 1e7), so users see what a level costs once data
 leaves the cache. That is also where 14.1-14.3's layouts would show their

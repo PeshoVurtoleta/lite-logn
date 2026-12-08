@@ -6,6 +6,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `QuadHeap` (`LogN.js`, `LogN.d.ts`): a standalone 4-ary preset of `BinaryHeap`. It is a second
+  exported class, not a further member of the roster. `new QuadHeap(capacity, kind = 'min')`; the
+  class has BinaryHeap's surface (`QuadHeap.build` included) plus a read-only `arity` getter that
+  returns 4. O(log n) worst case with half the levels.
+- Iteration order is unspecified and can differ from BinaryHeap's for the same inputs; the pop key
+  sequence is equal.
+- `BinaryHeap`'s text and bytecode lengths are unchanged (pinned to commit 5df09a8).
+
+### Testing
+
+- QuadHeap contract and boundary tests, plus the BinaryHeap pin gates
+  (`test/BinaryHeapPin.test.mjs`; `test/LiteUtils.test.mjs` sections (h) and (i), the latter for
+  the eight QuadHeap hot bodies).
+- Torture lanes for QuadHeap at the ZERO scavenge budget.
+- Perf harness (`test/perf/Harness.test.mjs`): the shard registry pins 771 kinds-crossed cells and
+  644 no-inline cells, and the PerfGate scenario list 75 unique scenarios (three of them
+  QuadHeap's).
+- `test/WitnessCalib.test.mjs`: 28 calibration tests.
+- The O(log n) witness gates a 26th row, `QuadHeap.pop`. Band slope in [5.33, 12.43] = median slope
+  8.8759 of 15 calibration fits x [0.6, 1.4]; the calibration host was QUIET at the start only
+  (load1 2.25 at start, 2.99 at end). One strict run, host QUIET, node v26.8.2: R^2 = 0.9942,
+  slope = 9.162 ns/level, on the line (floor R^2 >= 0.958). STATISTICAL tier.
+- A/B harness `test/tools/HeapAB*.mjs`: REPORTED tier, in no npm script. Its self-test
+  `test/HeapAB.test.mjs` runs in `npm test` (DETERMINISTIC) and, on node v26.8.2, gates the
+  `check` lane at 0 scavenges.
+- `test/DocTruthQuadHeap.test.mjs`: 4 doc-truth tests.
+- `npm test` now runs 1033 tests (1029 measured by the gate run of 2026-12-08, plus these 4).
+
+### Docs
+
+- README (preset block, witness row, counts), `llms.txt`, `GUIDE.md` and
+  `decisions/0023-quadheap.md` describe QuadHeap.
+- The QuadHeap vs BinaryHeap A/B measurement is REPORTED in README (BinaryHeap section) and
+  `decisions/0023-quadheap.md`; this changelog states no figure from it.
+- LEDGER #61 paragraph, #67 and #68; ROADMAP and RESEARCH updated.
+
 ## [1.5.4] - 2026-12-06
 
 ### Added

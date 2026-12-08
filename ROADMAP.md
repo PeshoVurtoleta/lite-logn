@@ -158,6 +158,14 @@ The harness (`test/torture.mjs`, `test/witness.mjs`, `test/perf/`) is stood up i
 S0/BinaryHeap and extended by each later member; every gate ships a control that
 must fail (law 8).
 
+Statistical tier, hosted workflow (added 2026-12-08, 1.6.0 cycle): none -- the package
+has no `.github/workflows` directory. The O(log n) witness (`npm run witness`) and
+its band calibration run locally, strict, under the suite quiet lock
+(`quiet-lock.mjs run --strict`), and each run is recorded with the lock's reading at
+its start (QUIET, or PRELIMINARY) and its start and end load averages.
+Speed figures (A/B ratios, benchmark tables) are
+REPORTED only: one host, with provenance, gating nothing.
+
 ### 3.1 Day-1 scaffolding (mirror `LiteO1/` exactly)
 
 `git init` first (LiteLogN is not yet a repo). Then:
@@ -902,7 +910,8 @@ depend on the D-01 NodePool being bound (SkipList).
 
 ### Queued -- Tier 3 (presets + substrate; one line each, fold in when earned)
 
-- **DaryHeap** -- a `BinaryHeap({arity:d})` PRESET, not a separate class.
+- **DaryHeap** -- LANDED for 1.6.0 (unreleased) as the 4-ary preset `QuadHeap`, a standalone class, not an
+  option of BinaryHeap (ADR 0023); this supersedes the `DaryHeap` / `BinaryHeap({arity:d})` sketch.
 - **Fenwick2D** -- the Fenwick trick in 2D, a flat-array PRESET of Fenwick.
 - **NodePool** -- the shared pointer-free allocator; substrate, reconciled with
   lite-o1 SlotPool (D-01), not a headline member.
@@ -1696,17 +1705,17 @@ projections for lite-logn's tuned code, not measurements of it.
 | --- | --- | --- | --- |
 | C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (B = 8-16, linked leaves, private node pool). Reverses the RESEARCH section 4 B-tree exclusion for the in-memory case only; LSM stays out | **maintainer decision** (reverse the boundary) + ADR | large |
 | C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | ADR (loses O(1) `keyAt` / `select`) | small-medium |
-| C3 | `arity: 2 \| 4` option on `BinaryHeap` (maybe `MinMaxHeap`) | measure on the tuned code first | small |
+| C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED for 1.6.0, unreleased (ADR 0023; LEDGER #66 - #68) | small |
 | C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, unreleased (REPORTED; README "Beyond the gated window") | small |
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
-| C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | re-run `bench:report` after | tiny |
+| C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | none -- LANDED 1.5.3; re-run done 2026-12-06 (LEDGER #40) | tiny |
 
 ### Order (recommended)
 
 1. **C6 + C4:** cheap, and they make every later claim measurable.
-2. **C3:** decide from a STATISTICAL-tier A/B on `BinaryHeap` itself at
-   1e3..4e6, with K rounds and a HOST verdict. Expect a small-n loss, so it
-   stays an option, never the default.
+2. **C3:** decided and LANDED for 1.6.0 (unreleased): measured on the tuned code (LEDGER #66),
+   shipped as the class `QuadHeap`, not as an option of `BinaryHeap`; the 1.6.0 A/B is
+   REPORTED in ADR 0023.
 3. **C2:** a static member under the existing static-member honesty
    contract.
 4. **C1:** only after the boundary decision.

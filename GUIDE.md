@@ -128,10 +128,11 @@ rebuild. BinomialHeap is also non-addressable (opaque id, no `decreaseKey` /
 `remove`); its meld requires both heaps to share an arena (`BinomialHeap.arena(...)`)
 and CONSUMES the argument. Pick BinaryHeap/MinMaxHeap over BinomialHeap when you never
 meld: they are faster per op (a flat array beats a pointer-chased forest).
-Pick **QuadHeap** over BinaryHeap when the workload is a drain (push, then pop the
-extremum until empty) and you want the shallower 4-ary tree: same surface, same
-throws, but `forEach` / iterator order is unspecified and differs from BinaryHeap's
-for the same inputs (the pop key sequence is equal; ids differ only among equal keys).
+**QuadHeap** is BinaryHeap's 4-ary preset: same surface, same throws, half the levels.
+A push or a changeKey-up does 1 compare per level; a pop does up to 4 per level, the
+same total compares as BinaryHeap. `forEach` / iterator order is unspecified and can
+differ from BinaryHeap's for the same inputs (the pop key sequence is equal; ids differ
+only among equal keys).
 **PairingHeap** is the ADDRESSABLE mergeable heap: like BinomialHeap it melds two
 arena-sharing heaps (and CONSUMES the argument), but its meld is **O(1)** (better than
 BinomialHeap's O(log n)) AND it supports **`decreaseKey` / `remove` / `has` / `keyOf`
@@ -249,6 +250,7 @@ The default log2(n)-axis ops, cheapest per level first:
 | `SegmentTree.query` | 7.0 | 0.998 | 16 (exact) | as above -- a range fold is ~2 nodes/level, so its slope is higher than update's |
 | `SkipList.get` | 8.0 | 0.988 | 88 | an ordered map: successor / predecessor / range |
 | `BinaryHeap.pop` | 8.4 | 0.996 | 16 | repeated extremum + addressable reprioritize |
+| `QuadHeap.pop` | 9.2 | 0.994 | 16 | BinaryHeap's 4-ary preset: the same queue, half the levels |
 | `MinMaxHeap.popMin` | 10.3 | 0.99 | 12 | a double-ended priority queue (both extremes), the leanest heap store |
 | `SkipList.set` | 12.1 | 0.985 | 88 | as above -- insert is a double descent + a random-height splice |
 | `LinkCutTree.pathAggregate` | ~56 | 0.99 | ~33 (8 flat columns / vertex) | dynamic forests: PATH folds under link / cut / evert, dynamic connectivity / MST -- amortized, MAX single-op disclosed |

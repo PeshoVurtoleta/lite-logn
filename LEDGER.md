@@ -7,9 +7,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
-C), #64 (end of B), #66 (end of A) were added after the first pass. A new entry takes the next
-free number (#67 on) and is placed at the end of its section; existing numbers never move. Sources:
-`decisions/NNNN-*.md` = the 22 ADRs;
+C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C) were added after the first pass.
+A new entry takes the next free number (#69 on) and is placed at the end of its section; existing
+numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
 maintainer's main checkout only. Commit ids are from `git log --oneline` on master: 1.4.0 = c25188b,
@@ -38,10 +38,10 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 6. **Substrate is design-parity, not a dependency or a fork.** *(#2, #3)*
 7. **A witness band moves only by its rule; a flake is fixed with more work per sample, never a lower
    floor.** Re-center on 3 of 3 solo misses, retry only an R^2-only miss, never retry a slope or foil
-   miss. *(#4, #35, #36, #37)*
+   miss. *(#4, #35, #36, #37, #65)*
 8. **A gate needs teeth, and a timing needs a clock that can see the effect.** A must-fail control per
    gate; coarse browser clocks, shared hosts and unmeasured lanes are stated as such, never as
-   passes. *(#34, #38, #39, #40, #50, #55)*
+   passes. *(#34, #38, #39, #40, #50, #55, #65, #68)*
 9. **A doc, comment or example is a claim: gated, derived from the code, or removed -- and true on
    the platform it names.** "Always a Smi" is Node-only; a quick-start must run. *(#27, #29, #30, #31,
    #46, #59)*
@@ -198,7 +198,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     llms.txt / CHANGELOG (README ratios come from the 1.6.0 cycle's own run).
     *Source: .handoff/research/2026-12-06-c3-arity/ (INTAKE.md, PROPOSAL.md, PROGRESS.md,
     out/ab-main-report.md, out/alloc.log, out/gz.md, v8/out/20261206T224141Z/SUMMARY.txt and
-    c-ic.vB.both.txt); RESEARCH 14.3; ROADMAP section 11 (C3), D-04.*
+    c-ic.vB.both.txt); RESEARCH 14.3; ROADMAP section 11 (C3), D-04; decisions/0023-quadheap.md.*
 
 ---
 
@@ -326,6 +326,25 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     sticky NaN).
     *Source: benchmark/Disclosure.mjs (cell builder); test/Disclosure.test.mjs;
     CHANGELOG [1.5.4].*
+
+67. **A first-childless-slot bound `(n + 2) >> 2` wraps int32 at n >= 2^31 - 2.**
+    The prototype 4-ary build of the 2026-12-06 C3 research carried the bound in its sift-down (the
+    line was found in that research's build; no figure of it is used here). `n + 2` is a double and
+    `>> 2` converts it to int32 first: at n = 2^31 - 2 the operand is 2^31 and reads -2^31, so the
+    bound is negative, `hole < lim` is false at the root, and a sift-down on a heap that large stops
+    at slot 0 without an error (the heap capacity cap is 2^31 - 1, so such sizes are legal). Caught
+    in the 1.6.0 plan (rule R-4) before the class was written. Shipped as `((n - 2) >> 2) + 1`, at the
+    two sift-down sites of `QuadHeap`; the operand stays below n and never leaves int32.
+    Gate (DETERMINISTIC): `test/QuadHeapBoundary.test.mjs` proves it without allocating 2^31 slots: a
+    fake receiver whose key / id / pos columns are Proxy-over-Map sparse stores, `_n` set to 2^31 - 4
+    .. 2^31 - 1, the real `_siftDown` and `_siftDownAt` run on it, and the moving key must land at
+    slot n - 1 after 16 levels (touched indices all integers in [0, n)). Its mutant is the wrong bound:
+    a local reference sift using `(n + 2) >> 2` over the same receiver leaves the key at slot 0 for
+    n >= 2^31 - 2 and agrees with the right bound at 2^31 - 3 and 2^31 - 4, and a text gate bans
+    `(n + 2) >> 2` from the class. Limit (law 8): the wrap itself is shown on the reference sift, not
+    on a 2^31-slot heap; the real methods are shown only at the right bound.
+    *Source: c2d1631 / e8e0d2ae (LogN.js, class QuadHeap); test/QuadHeapBoundary.test.mjs;
+    decisions/0023-quadheap.md (D-QH4).*
 
 ---
 
@@ -465,13 +484,13 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Fix (test-only): A3's child runs with `--no-concurrent-recompilation` and the test asserts it
     from the child's `execArgv` (a node that rejects the flag fails the child: fail closed).
     Budget unchanged (0 scavenges, 0 majors on 16 real cells); the control is unchanged and still
-    red in the same child. Fix lanes (19:26-19:29Z, same node, PRELIMINARY host): alone 0 / 20; the
+    scavenges. Fix lanes (19:26-19:29Z, same node, QUIET at the start only): alone 0 / 20; the
     whole `test/Disclosure.test.mjs` 3 x 6 / 6; 24 burners 0 / 30; revert check with the delay=200
     stressor: old test 10 / 10 red, new test 0 / 10; mutants (flag dropped,
     `--concurrent-recompilation` appended, flag misspelt, `allocControl` dropped, control kernel
     stops allocating) 3 / 3 red each.
-    Law: #63's "gate at the published warm-up" is necessary, not sufficient. Against law 7 this
-    flake was fixed by removing a scheduling input from the sample, floor unchanged -- neither a
+    Law: #63's "gate at the published warm-up" is necessary, not sufficient. Checked against law 7:
+    this flake was fixed by removing a scheduling input from the sample, floor unchanged -- neither a
     retry nor a looser budget, and not "more work per sample" either.
     Limit (law 8): A3's lane (main-thread compile) is not the lane `npm run bench:disclose`
     publishes from (default concurrent compile). A late-compile scavenge in a published run is
@@ -479,9 +498,54 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Not measured: the full `npm test` glob with the old A3 inside it as a repro lane;
     `--single-threaded`; a `gc()` between warm-up and t0; which deopt reason starts the tier swap;
     node 18-24 (only v26.8.2 ran).
-    *Source: .handoff/evidence/s5-a3-diag/ (DIAG.md, pass1/ and pass2/ summary.txt, kept JSON);
-    .handoff/evidence/s5-a3-fix/run1/summary.txt; .handoff/evidence/u-rel154/ (the red verify
-    log); test/Disclosure.test.mjs (A3); CHANGELOG [1.5.4].*
+    *Source: .handoff/archive/1.5.4/evidence/s5-a3-diag/ (DIAG.md, pass1/ and pass2/ summary.txt,
+    kept JSON); .handoff/archive/1.5.4/evidence/s5-a3-fix/run1/summary.txt;
+    .handoff/archive/1.5.4/evidence/s5-a3-fix/review-mutants.out;
+    .handoff/archive/1.5.4/evidence/u-rel154/ (the red verify log); test/Disclosure.test.mjs (A3);
+    CHANGELOG [1.5.4].*
+
+68. **A timed batch that drops its only instance before gc() times the re-tier, and one SLOWER cell
+    in thirty is not yet a finding.**
+    C3, 1.6.0 cycle, 2026-12-08. The strict A/B (test/tools/HeapAB.mjs, inlined lane, QUIET) read ONE
+    default-path cell SLOWER of 30: pop n = 1e3, bhC/bhP median 1.038135 (18 ratios, 3 processes), and
+    REJECT-IF 3 fired by its letter. Research (no source edit): the optimized code of the two builds'
+    pop kernels is instruction-identical (369 instructions, 1476 B, same inlining; untimed, from a
+    PRELIMINARY host); a fresh pre-registered measurement of that cell in 7 arrangements (the harness
+    arrangement itself, builds swapped between kernel slots, load order swapped, a byte-equal twin in
+    the firing slot, build C without its QuadHeap block, QuadHeap never constructed, hidden classes
+    anchored; 72 paired ratios each, QUIET, one run) read C/P between 0.9935 and 1.0108, none beyond
+    +-2%.
+    Trap 1: the harness creates each column's heap per round and drops it before `gc()`. Reading: the
+    heap's hidden class dies with it, V8 clears the optimized code and feedback that name it
+    ("embedded weak objects cleared"), and every timed batch re-tiers its kernel. In the arm that held
+    one heap per class for the life of the process the pop kernels of the two builds and the twin
+    (bhP, bhC, bhT; the only ones counted) showed 0 such events after round 1.
+    At n = 1e3 the transient is about 12% of a pop batch (an unpaired reading across arms:
+    18.2-18.4 against 16.1-16.2 ns/op). Per-process medians of byte-equal pairs spanned 0.948-1.047,
+    so one process is good to about +-5% in this shape. Hold one instance per class for the life of
+    the process, or state that small-n cells include tier-up.
+    Trap 2: "the second copy of the build reads slow too" proved nothing: both ratios shared the one
+    fast denominator column. A lead mined from one log needs a pair that does not share a column.
+    Trap 3: a per-cell rule applied to 30 cells has no family-wise guard; 60 byte-equal twin cells
+    (15 + 15 in the two strict lanes, 30 in the controls-only pilot log, counted here as harness
+    evidence, no ratio of it quoted) with 0 excursions bound the false rate only at about 6% per
+    cell (0 of 60: exact two-sided 95% upper limit 5.96%).
+    Limits (law 8): one host (Apple M4 Pro, node v26.8.2), one run; an offset under about 1.5% is not
+    excluded; n = 1e3, min kind, inlined only; the probe child is a generated copy.
+    Labels are the cycle's ruled ones (ruling Q3 "Baseline + 2, or busy (Recommended)"): QUIET iff
+    the lock read quiet AND load1_max < baseline 1.34 + 2 = 3.34 AND no BUSY entry, looser than the
+    suite's baseline + 1 = 2.34. load1: inlined 2.09 .. 3.17 (2.60 at the firing cell), non-inlined
+    1.57 .. 2.29, RI3-ARR at most 2.72.
+    Rulings (maintainer, 2026-12-08, verbatim): Q-R1 "Not attributable, C3 proceeds (Recommended)"
+    -- the cell stays reported SLOWER and C3 goes on; Q-R2 "Disclose now, fix later (Recommended)" --
+    cells at n <= 1e4 are disclosed as including a re-tier transient, and the anchor fix is a later
+    unit; Q-R3 "With the harness fix unit (Recommended)" -- the BUSY probe that counts its own
+    launcher is fixed in that same unit, and the PRELIMINARY label of the non-inlined lane stands;
+    Q-R4 "ADR 0023 and LEDGER only (Recommended)" -- these numbers live in decisions/0023 and here, and
+    never in README, llms.txt, CHANGELOG or GUIDE.
+    *Source: .handoff/research/2026-12-08-c3-ri3/ (INTAKE.md, PROPOSAL.md, out/r0-mine.txt,
+    out/r1-facts.txt, out/timed-20261208T031822Z.log); .handoff/evidence/c3-g2r/
+    ab-inl-20261208T021804Z.log; decisions/0023-quadheap.md.*
 
 ---
 
@@ -575,6 +639,20 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     script"): `npm run v8:code-size-diff -- <before> <after>` (code-size-diff, added in lite-utils 1.3.0;
     default `--fn _lcgNext`), not in `npm test` or `verify`, STATISTICAL / REPORTED.
     *Source: test/LiteUtils.test.mjs; CHANGELOG [1.5.3].*
+
+    2026-12-08 (1.6.0 cycle): this supersedes "two gates" and "19 tests" above. Beyond `bytecode-budget`
+    on `drv-hot.mjs` and `import-audit`, `test/LiteUtils.test.mjs` now also gates (DETERMINISTIC; node
+    v26.8.2 for the length rows) section (h), the eight BinaryHeap hot bodies on `drv-binheap.mjs`:
+    push / pop / changeKey / remove / _siftUp / _siftUpAt / _siftDown / _siftDownAt = 185 / 84 / 221 /
+    201 / 117 / 129 / 182 / 194, each "1 match(es)", with a measured-minus-1 teeth row, a collision
+    control, a staged-build provenance row, a pop mutant, an env pin and a layout control, pinned to
+    commit 5df09a8 (never to `HEAD`); and section (i), the eight QuadHeap bodies on `drv-quadheap.mjs`,
+    as the file pins them: 185 / 84 / 221 / 201 / 117 / 129 / 314 / 326, each <= 460 and pop +
+    _siftDownAt + push + _siftUp <= 920, with teeth, a budget row, a drv line, a layout control and a
+    fail-on-old row on the 5df09a8 build. Test count, counted in the file (not run): 32 = 22 `test(`
+    call sites outside loops + 6 script-pin rows + 4 teeth rows from two looped call sites
+    (measured - 1 of the `_lcgNext` gate).
+    *Source: test/LiteUtils.test.mjs (sections h, i); test/BinaryHeapPin.test.mjs; decisions/0023.*
 
 ---
 
