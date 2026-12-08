@@ -7,3 +7,4 @@
 
 # burst state (NEXT.md, research probes, evidence); never committed
 /.handoff/
+.idea/
