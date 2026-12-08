@@ -59,7 +59,7 @@ export const OPS = Object.freeze(['push', 'pop', 'chg']);
 export const ROLES = Object.freeze(['RI2', 'RI3', 'TWIN', 'SLOW']);
 export const PROCESSES = 3;                // process slots of a pair's statistic (proc = 0, 1, 2)
 export const RETAIN_MAX = 1048576;         // bytes a child's arrayBuffers may grow by (1 MiB)
-export const SCAV_MAX = 2;                 // scavenges a kernel may show in the check's scav child
+export const SCAV_MAX = 0;                 // scavenges an inl kernel may show in the check's scav child: none (the teeth kernel must show more)
 export const CHECK_HEADER = 'CHECK: not a measurement';
 export const PILOT_HEADER = 'PILOT: controls only, no subject ratio';
 
@@ -620,11 +620,14 @@ export function tallyLine(o) {
 
 /**
  * `DONE mode=.. raw=<count>/<expected> subject=.. void=.. code=<0|1>`, the last line of a completed
- * run. Throws unless raw === expectedRaw(mode) (so a DONE line exists only for a complete RAW set)
- * and voidCells <= subject. code = runCode({ completed: true, voidCells }).
+ * inl, noinl or check run. Throws on mode pilot: a pilot ends with PDONE (pdoneLine) and its
+ * expectedRaw is 0, so the raw count alone would not refuse it. Throws unless raw ===
+ * expectedRaw(mode) (so a DONE line exists only for a complete RAW set) and voidCells <= subject.
+ * code = runCode({ completed: true, voidCells }).
  */
 export function doneLine(o) {
     if (!isObj(o)) fail('doneLine needs { mode, raw, subject, voidCells }');
+    if (o.mode === 'pilot') fail('DONE: mode pilot has no DONE line, a pilot ends with PDONE (pdoneLine)');
     const expected = expectedRaw(o.mode);
     if (o.raw !== expected) fail('DONE: mode ' + o.mode + ' needs ' + expected + ' RAW lines, got ' + String(o.raw));
     if (!isCount(o.subject) || !isCount(o.voidCells) || o.voidCells > o.subject) fail('DONE: subject and voidCells must be integers with 0 <= voidCells <= subject');

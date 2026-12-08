@@ -13,10 +13,12 @@
  *   R10 the column order
  *   R11 recompute of CELL / TALLY lines from RAW + LOAD lines, and expectedRaw
  *   R12 `check`: scavenge budget, retention budget, no staged dir left behind
- *   R13 pilot: no subject ratio leaks into a printed pair; R14 pilot verdict + recompute; R15 `check` PAIR lines
+ *   R13 pilot: no subject ratio leaks into a printed pair, no DONE line for a pilot
+ *   R14 pilot verdict + recompute; R15 `check` PAIR lines
  *
- * Rows that spawn the tool or need git are pinned to node v26.8.2 and skip WITH A REASON elsewhere (or
- * when git / the pinned commit is absent). A probe failure THROWS, it never skips. Pure rows always run.
+ * Rows under SPAWN_SKIP need node v26.8.2, git and both pinned commits (5df09a8, c2d1631); rows under
+ * GIT_SKIP need git and c2d1631 only. Each skips WITH A REASON otherwise. A probe failure THROWS, it
+ * never skips. Pure rows always run.
  * Child env of every spawn = this process's env minus LOGN_LIB and NODE_OPTIONS, unless a row tests that.
  */
 
@@ -59,10 +61,13 @@ const countOf = (hay, needle) => hay.split(needle).length - 1;
 
 // --- skip logic ---------------------------------------------------------------------------------
 const PIN_SKIP = process.version === PINNED_NODE ? false : 'node ' + process.version + ' is not the pinned ' + PINNED_NODE;
-// the commit is probed once; gitShow THROWS on a probe failure or a timeout (never a skip)
+// each of the two commits the tool's stage() needs is probed once; gitShow THROWS on a probe failure
+// or a timeout (never a skip). GIT_SKIP is build C alone; SPAWN_SKIP adds the pinned node and build P.
 const GIT_C = gitShow(C_COMMIT, { timeoutMs: 60000 });
+const GIT_P = gitShow(P_COMMIT, { timeoutMs: 60000 });
 const GIT_SKIP = GIT_C.skip ? 'build c2d1631 unavailable: ' + GIT_C.skip : false;
-const SPAWN_SKIP = PIN_SKIP || GIT_SKIP;
+const GIT_P_SKIP = GIT_P.skip ? 'build 5df09a8 unavailable: ' + GIT_P.skip : false;
+const SPAWN_SKIP = PIN_SKIP || GIT_SKIP || GIT_P_SKIP;
 const C_TEXT = GIT_C.text;
 
 // --- scratch ------------------------------------------------------------------------------------
@@ -1230,7 +1235,7 @@ test('R11 parseLog refuses a recognised line that does not print back byte for b
 // =================================================================================================
 test('R12 retainOk: at most RETAIN_MAX growth; anything unverifiable is false', () => {
     assert.equal(RETAIN_MAX, 1048576);        // 1 MiB
-    assert.equal(SCAV_MAX, 2);
+    assert.equal(SCAV_MAX, 0);
     assert.equal(retainOk(0, 1048577), false);
     assert.equal(retainOk(0, 1048576), true);
     assert.equal(retainOk(0, 0), true);
@@ -1261,7 +1266,7 @@ test('R12 `check` completes: exit 0, header first, 24 RAW lines, one DONE line, 
     assert.equal(p.done[0].code, 0);
 });
 
-test('R12 SCAV: every inl kernel <= 2 scavenges, the teeth kernel > 2', CHECK_OPTS, () => {
+test('R12 SCAV: every inl kernel reads 0 scavenges, the teeth kernel > 0', CHECK_OPTS, () => {
     const c = runCheck('clean');
     assert.equal(c.r.status, 0, tail(c.r));
     const scav = parseLog(c.out).scav;
@@ -1274,6 +1279,8 @@ test('R12 SCAV: every inl kernel <= 2 scavenges, the teeth kernel > 2', CHECK_OP
     for (const s of inl) {
         assert.equal(s.ops, 2 ** 18, s.kernel + ' ops');
         assert.ok(s.scavenges <= SCAV_MAX, s.kernel + ' scavenges ' + s.scavenges);
+        // the literal, so this row does not follow a loosened SCAV_MAX
+        assert.equal(s.scavenges, 0, s.kernel + ' scavenges ' + s.scavenges);
     }
     assert.equal(others.length, 1, 'exactly one teeth kernel: ' + others.map((s) => s.kernel));
     assert.ok(others[0].scavenges > SCAV_MAX, 'teeth kernel ' + others[0].kernel + ' scavenges ' + others[0].scavenges);
@@ -1317,11 +1324,13 @@ test('R12 must-fail: the leak count sees a staged dir that is not removed', { sk
 });
 
 // =================================================================================================
-// Pilot rows (plan A13): R13 no leak, R14 verdict, R15 spawn; plus one more R10 row.
+// Pilot rows (plan A13): R13 no leak (with doneLine's refusal of mode pilot), R14 verdict, R15 spawn;
+// then one more R10 row (precedence balance), one more R14 row (a TWIN alone fails its cell) and, last,
+// one R8 row (the scav child's flag door).
 // Appended as an independent oracle: own union-find, own line templates, own reference statistic.
 // No row runs mode `pilot`, `inl` or `noinl`.
 // =================================================================================================
-import { PILOT_HEADER, pilotPairsOf, expectedPair, pairLine, pdoneLine } from './tools/HeapABStat.mjs';
+import { PILOT_HEADER, pilotPairsOf, expectedPair, pairLine, pdoneLine, doneLine } from './tools/HeapABStat.mjs';
 
 const PILOT_NAMES = { inl: ['bhT/bhC', 'bhS/bhC', 'qhS/qhC'], noinl: ['bhT/bhC', 'bhS/bhP'] };
 const NS_TOKEN = /(^| )[A-Za-z]+=\d+\.\d{3}( |$)/;   // a RAW ns field: <col>=<int>.ddd
@@ -1466,6 +1475,15 @@ test('R13 `pilot-inl` is refused; expectedPair pilot 594, check 24, inl 0, noinl
     assert.equal(kOf('inl', 1000), 6);
     assert.equal(kOf('noinl', 1e7), 4);
     assert.ok(MODES.includes('pilot'));
+});
+
+test('R13 doneLine refuses mode pilot at raw 0 (a pilot ends with PDONE); a check DONE line still prints', () => {
+    assert.equal(expectedRaw('pilot'), 0);     // so the raw count alone would let a pilot DONE line through
+    const pilotOnly = (e) => e instanceof RangeError && /pilot/.test(e.message) && /PDONE/.test(e.message);
+    assert.throws(() => doneLine({ mode: 'pilot', raw: 0, subject: 0, voidCells: 0 }), pilotOnly);
+    assert.throws(() => doneLine({ mode: 'pilot', raw: 0, subject: 30, voidCells: 1 }), pilotOnly);
+    // positive control, by hand from the DONE grammar: mode, raw=<count>/<expected>, subject, void, code
+    assert.equal(doneLine({ mode: 'check', raw: 24, subject: 0, voidCells: 0 }), 'DONE mode=check raw=24/24 subject=0 void=0 code=0');
 });
 
 // --- R14: a synthetic pilot log -----------------------------------------------------------------------
@@ -1728,7 +1746,6 @@ test('R10 precedence balance: over an aligned block of C rounds every column is 
     // the C = 2 rotation is balanced too, so C = 2 is checked by the exact reference elsewhere
     assert.equal(balanced(precedenceCounts((r) => rotation(r, 2), 2, 0), 2), true);
 });
-
 
 test('R14 a TWIN that is not SAME fails its cell by itself: TWIN 1.040000 with SLOW 1.200000 (still SLOWER at eps 0.12) -> failed 1', () => {
     const hit = (lane, op, n) => lane === 'noinl' && op === 'chg' && n === 1e5;

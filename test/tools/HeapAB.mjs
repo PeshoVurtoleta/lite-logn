@@ -25,8 +25,10 @@
  * LOGN_LIB and NODE_OPTIONS, an explicit argv and the lane's execArgv, and assert both themselves.
  *
  * The slow mutant: in EACH of the two class regions, three count-checked insertions (push, pop,
- * changeKey) add one read-only walk of the sift path whose only write is `this._sink`. An anchor
- * that does not match exactly once in its region throws. `remove` is not touched.
+ * changeKey) add read-only walks of the sift path; the only write of each insertion is
+ * `this._sink`. push gets one walk up the parent path, pop one walk down the extreme-child path;
+ * changeKey gets an up walk then a down walk in BinaryHeap and the up walk only in QuadHeap. An
+ * anchor that does not match exactly once in its region throws. `remove` is not touched.
  *
  * Exit code (never a verdict on a subject cell: those are CELL / TALLY lines for a human):
  *   0  ran; the controls held in every cell (mode check: the structure held)
@@ -409,7 +411,11 @@ function runChild(mode, lane, proc, st, env, print) {
     if (r.status !== 0) crash(who + ' exited ' + String(r.status) + (r.signal ? ' (' + r.signal + ')' : '') + ': ' + flat(r.stderr).slice(-600));
     const log = parseLog(text);
     if (log.other.length !== 0 || log.prov.length + log.busy.length + log.cell.length + log.tally.length + log.done.length + log.pdone.length !== 0 || log.check || log.pilot) {
-        crash(who + ' printed a line that is not its own: ' + flat(log.other[0]));
+        crash(who + ' printed a line that is not its own: ' + (log.other.length !== 0 ? flat(log.other[0])
+            : log.prov.length !== 0 ? 'a PROV line' : log.busy.length !== 0 ? 'a BUSY line'
+            : log.cell.length !== 0 ? 'a CELL line' : log.tally.length !== 0 ? 'a TALLY line'
+            : log.done.length !== 0 ? 'a DONE line' : log.pdone.length !== 0 ? 'a PDONE line'
+            : log.check ? 'the CHECK header' : 'the PILOT header'));
     }
     if (log.retain.length !== 1 || log.retain[0].lane !== lane || log.retain[0].proc !== proc) crash(who + ' owes exactly one RETAIN line of its own');
     if (mode === 'check' && !log.retain[0].ok) crash(who + ' retained array buffers: start ' + log.retain[0].start + ' end ' + log.retain[0].end);
