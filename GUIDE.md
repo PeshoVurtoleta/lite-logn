@@ -128,6 +128,10 @@ rebuild. BinomialHeap is also non-addressable (opaque id, no `decreaseKey` /
 `remove`); its meld requires both heaps to share an arena (`BinomialHeap.arena(...)`)
 and CONSUMES the argument. Pick BinaryHeap/MinMaxHeap over BinomialHeap when you never
 meld: they are faster per op (a flat array beats a pointer-chased forest).
+Pick **QuadHeap** over BinaryHeap when the workload is a drain (push, then pop the
+extremum until empty) and you want the shallower 4-ary tree: same surface, same
+throws, but `forEach` / iterator order is unspecified and differs from BinaryHeap's
+for the same inputs (the pop key sequence is equal; ids differ only among equal keys).
 **PairingHeap** is the ADDRESSABLE mergeable heap: like BinomialHeap it melds two
 arena-sharing heaps (and CONSUMES the argument), but its meld is **O(1)** (better than
 BinomialHeap's O(log n)) AND it supports **`decreaseKey` / `remove` / `has` / `keyOf`

@@ -104,7 +104,7 @@ One member per session, each landing append-only (prior members stay byte-identi
 
 | Member | Version | Status | Shape | Hot ops |
 | --- | --- | --- | --- | --- |
-| **BinaryHeap** | 0.1.0 | shipped | array-embedded complete binary min|max heap over a flat `Float64Array` | `push` / `pop` O(log n), `peek` O(1) |
+| **BinaryHeap** | 0.1.0 | shipped | array-embedded complete binary min|max heap over a flat `Float64Array`; `QuadHeap` is its 4-ary preset, same surface | `push` / `pop` O(log n), `peek` O(1) |
 | **Fenwick** (BIT) | 0.2.0 | shipped | flat `Float64Array`, lowest-set-bit walk (`i & -i`) | `update` / `prefix` / `rangeSum` / `at` / `set` O(log n) |
 | **SegmentTree** | 0.3.0 | shipped | single flat `Float64Array(2n)` (leaves n..2n-1); associative fold (min/max/sum/gcd) chosen at construction | `query` / `update` O(log n), `at` O(1) |
 | **SkipList** | 0.4.0 | shipped | pointer-free over a private free-list node pool; expected O(log n) | `get` / `set` / `delete` / `successor` / `predecessor` |
@@ -214,7 +214,7 @@ Read it as a curve, not a verdict: the SkipList rows (random tower slots per lev
 Left out, and why:
 
 - `Fenwick` x2, `SegmentTree` x2, `PersistentSegTree.query`: their gated kernels use a fixed index / window, so the same cells are read every op and stay cache-resident at any `n`; a curve would read as immunity to cache misses. A random-index version would be a new workload, not this disclosure.
-- The five heaps (`BinaryHeap`, `MinMaxHeap`, `BinomialHeap`, `PairingHeap`, `FibonacciHeap`): drain workloads (pop the minimum until empty), not random access; the `BinaryHeap` arity A/B belongs to ROADMAP C3.
+- The five heaps (`BinaryHeap`, `MinMaxHeap`, `BinomialHeap`, `PairingHeap`, `FibonacciHeap`) and the `QuadHeap` preset: drain workloads (pop the minimum until empty), not random access.
 - `Fenwick2D`, `SegmentTree2D`: sized by the square side, not `n` (SegmentTree2D at side 2^11 is already 128 MiB).
 - `MergeSortTree`: (H + 1) x n `Float64` is ~2 GB at `n = 1e7`.
 - `LinkCutTree`, `EulerTourTree`: dynamic-topology members, not a random-index read workload; EulerTourTree alone is ~200 B per vertex.
@@ -303,7 +303,7 @@ All twenty-five gated op-rows report **0 B/op** across the `n = 1e3..1e6` sweep,
 ### BinaryHeap
 
 <details>
-<summary><strong>BinaryHeap</strong> -- Indexed binary heap / addressable priority queue -- push / pop / changeKey / remove O(log n), peek / topKey / keyOf / has O(1).</summary>
+<summary><strong>BinaryHeap</strong> -- Indexed binary heap / addressable priority queue -- push / pop / changeKey / remove O(log n), peek / topKey / keyOf / has O(1). Also holds the `QuadHeap` 4-ary preset.</summary>
 
 An **indexed binary heap** (an addressable priority queue): a min|max binary heap over three parallel, pointer-free typed arrays -- `_key` (`Float64Array`, the priority at each heap slot), `_id` (`Uint32Array`, the entity id at each slot), and `_pos` (`Int32Array`, the reverse map entity-id -> slot, sentinel `-1` == absent). A plain binary heap gives O(log n) `push` / `pop` but cannot find an arbitrary element to reprioritize; the reverse-index map buys O(log n) `changeKey` / `remove` by a caller-supplied entity id. Children of slot `i` are `2i+1` / `2i+2`. Entity ids are integers in `[0, capacity)`; keys are finite numbers. Every hot op allocates zero bytes after construction (hole-punching sift -- one write per level, no 3-write swap).
 
@@ -341,6 +341,35 @@ heap.pop();       // -> 2   (the id whose key 9.0 is the max)
 | `[Symbol.iterator]` | `for (const id of heap)` | O(n) | Yields live ids in UNSPECIFIED order. |
 | `size` / `capacity` / `kind` | getters | O(1) | Live count / fixed capacity / `'min'` \| `'max'`. |
 | `BinaryHeap.build` | `build(kind, ids, keys, capacity) -> BinaryHeap` | O(n) | Floyd bulk build from parallel arrays; fails closed on duplicate/out-of-range id, non-finite key, or `count > capacity`. |
+
+**QuadHeap, the 4-ary preset.** `QuadHeap` is the 4-ary preset of `BinaryHeap`: a second exported class, not a twenty-first member, and a standalone class (not a subclass, and not an `arity` option on BinaryHeap, which has no such flag). It has the same surface and the same throws as `BinaryHeap`. The bound has one form: O(log n) worst case with log_4 n levels (half of BinaryHeap's); pop up to 4 compares per level (same total), push / changeKey-up 1 per level (half). One caveat: `forEach` / iterator order is heap-array order, unspecified, and DIFFERENT from BinaryHeap's for the same inputs; the pop KEY sequence is equal, and the popped ids differ only among equal keys. Reach for it when the workload is a drain (push, then pop the extremum until empty) and you want the shallower tree; keep `BinaryHeap` when you want the plain binary layout.
+
+```js
+import { BinaryHeap, QuadHeap } from '@zakkster/lite-logn';
+
+const qh = new QuadHeap(1024, 'min');     // capacity 1024, min-heap (same ctor shape)
+qh.push(7, 5.0);
+qh.push(3, 2.5);
+qh.push(9, 8.0);
+qh.peek();        // -> 3   (id of the extremum)
+qh.topKey();      // -> 2.5 (its key)
+qh.changeKey(9, 1.0);   // reprioritize entity 9 to the front
+qh.pop();         // -> 9
+qh.remove(7);     // -> true
+
+// Floyd O(n) bulk build, same arguments as BinaryHeap.build:
+const heap = QuadHeap.build('max', [0, 1, 2, 3], [4.0, 1.0, 9.0, 2.0], 16);
+const twin = BinaryHeap.build('max', [0, 1, 2, 3], [4.0, 1.0, 9.0, 2.0], 16);
+heap.pop();       // -> 2   (the id whose key 9.0 is the max)
+twin.pop();       // -> 2   (BinaryHeap returns the same id)
+heap.pop();       // -> 0   (next largest key, 4.0)
+```
+
+| QuadHeap vs BinaryHeap | Signature | Complexity | Notes |
+| --- | --- | --- | --- |
+| constructor | `new QuadHeap(capacity, kind = 'min')` | O(capacity) | Same arguments and throws as `new BinaryHeap(...)`; allocates the same three typed arrays once. |
+| `arity` | getter, `readonly arity: 4` | O(1) | Always 4; `BinaryHeap` has no such member. |
+| `QuadHeap.build` | `build(kind, ids, keys, capacity) -> QuadHeap` | O(n) | Floyd bulk build; same arguments and failures as `BinaryHeap.build`. |
 
 </details>
 
@@ -1199,8 +1228,8 @@ There is deliberately NO path fold and NO `evert` (LinkCutTree's job -- the sibl
 
 | Op class | Allocation |
 | --- | --- |
-| `BinaryHeap` push / pop / peek / topKey / keyOf / has / changeKey / remove | 0 B/op |
-| `BinaryHeap` constructor / `build` / `clear` | O(capacity) typed arrays, once (cold) |
+| `BinaryHeap` / `QuadHeap` push / pop / peek / topKey / keyOf / has / changeKey / remove | 0 B/op |
+| `BinaryHeap` / `QuadHeap` constructor / `build` / `clear` | O(capacity) typed arrays, once (cold) |
 | `Fenwick` update / prefix / rangeSum / at / set | 0 B/op |
 | `Fenwick` constructor / `build` / `clear` | O(length) typed array, once (cold) |
 | `Fenwick` forEach | 0 B/op in the loop body (pass a hoisted callback) |
