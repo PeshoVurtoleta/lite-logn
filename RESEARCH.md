@@ -985,3 +985,86 @@ shipped changes, and none of it is a PROPOSAL.
 - **The Go port's own benchmarks agree with Bitwise.md 12.10.** On its arm64 run, the plain or built-in
   version beat the book's trick for leading zeros and for division by small constants. A book trick is a
   candidate for a measurement, not a speedup.
+
+---
+
+## 17. C2 EytzingerArray research burst (2026-12-10) -- the premise did not reproduce
+
+Question (pre-registered in `.handoff/research/2026-12-09-eytzinger/INTAKE.md`): does a static
+Eytzinger (BFS-order) key column, searched with `k = 2k + (e[k] < x)`, buy a speed case over the
+shipped `SortedArray.get` at n >= 1e6, and what does the layout cost the surface? Ruling input:
+`.handoff/PROPOSAL-eytzinger.md` (Q-E1..Q-E14). No source changed.
+
+**Tier: PRELIMINARY.** One Apple M4 Pro (darwin arm64, 12 cpus, 128 B cache line), node v26.8.2,
+every run through `quiet-lock.mjs run`; the host was PRELIMINARY on every timed A/B call (load1
+4.2 - 5.7 vs baseline 1.34: a parallel session in this checkout and other packages' work). 3
+processes x 15 interleaved rounds x 400,000 ops, paired per-round ratios, an A/A twin, a must-fail
+SLOW control, an oracle before timing. A separate B/op lane (each column alone, 2e6 ops, minor GCs
+after an awaited flush, a must-fail allocating control at 200-408) read 0-9 for the get / rank /
+keyAt kernels (small, not shown to be zero: the lane cannot resolve one 16 B box per op). The
+`--strict` re-run of the deciding rung got three BUSY exits, then was refused NOISY (exit 76):
+PENDING. Nothing here enters README, llms.txt or CHANGELOG.
+
+### 17.1 What held
+
+- **Correctness and the closed form.** An O(n) iterative build from sorted input, the branchless
+  lower / upper bound with `k >>= ffs(~k)` recovery, and O(1) closed-form `rank` / `select` on the
+  BFS layout (depth by `clz32`, a last-level missing-leaf correction, and its inverse) passed
+  25.6 M checks per seed (2 seeds; exhaustive n = 1..2048, n up to 2^20 against a naive scan and
+  SortedArray, arithmetic to n = 2^30 - 2, the descent's recovery simulated at the cap); 7 of 8
+  mutants killed, 1 equivalent on unique keys.
+  So the ROADMAP's "loses O(1) keyAt / select" overstates it: they stay O(1) (arithmetic + one
+  read; 4.5 vs 5.3 ns at n = 4096, 12.3 vs 11.7 ns at 1e7). What the layout loses is contiguity
+  (neighbours in key order are scattered); the burst's 16-key scan timing is VOID as a measure of
+  it, because both scan kernels allocated in the B/op lane.
+- **Size ceiling.** The recovery `k >>> (32 - clz32(~k & (k + 1)))` reads `k + 1 <= 2n + 2`, and at
+  n = 2^30 - 1 an all-right descent ends at k = 2^31 - 1, where the shift is 32 and `>>> 32` is
+  `>>> 0`: a wrong nonzero answer (found in review, then shown by simulation). So n <= 2^30 - 2
+  (LEDGER law 2, the #67 class).
+- **-0 / NaN / duplicates.** SortedArray's semantics carry over; a NaN query descends silently to
+  rank 0 in both layouts, so the query door must reject it (law 3).
+
+### 17.2 What did not
+
+| n (fresh random keys) | SortedArray.get ns | Eytzinger get ns | ratio | valid |
+| --- | --- | --- | --- | --- |
+| 4096 | 62.5 | 21.6 | 0.347 | ok |
+| 65536 | 108.1 | 35.4 | 0.331 | ok |
+| 1e6 | 137.2 | 108.4 | 0.797 | VOID (A/A 0.931 in one process) |
+| 4e6 | 216.3 | 260.8 | 1.217 | ok |
+| 1e7 | 279.8 | 372.3 | 1.325 | ok |
+
+(median of 3 process medians; full table with [min, max] in the burst's `out/main/SUMMARY.md`.)
+
+- **At the target sizes the Eytzinger layout LOSES.** The pre-registered kill rule (ratio <= 0.85
+  at n >= 1e6) fired; a branchy copy of `_lb` beats it there too (228.1 / 303.1 ns
+  at 4e6 / 1e7). Reading (no hardware counters): the branchy `_lb` speculates past each compare and
+  so issues the
+  next level's load early (an implicit prefetch); a branchless descent is one serial load chain
+  once its levels leave cache. A branchless binary search over the same sorted column loses the
+  same way (1.34x / 1.40x at 4e6 / 1e7). JS has no prefetch; touching e[16k] each level gains 20%
+  at 1e7 only, costs 45-65% in cache, and never reaches SortedArray. Padding to a perfect tree
+  changes nothing.
+- **Section 14.1 is not reproduced.** Its REPORTED Eytzinger 1.45x / 1.55x win at 1e6 / 4e6 came
+  from unoptimised prototypes on a 260 MB-L3 Xeon (LEDGER #66: a prototype projection is not a
+  measurement of the tuned code).
+- **In cache it reverses, and that was not the question.** Eytzinger is 2.9-3.0x faster than
+  `SortedArray.get` at 4096..65536 on fresh keys, but a branchless search over the plain sorted
+  column already gets 0.41-0.53x: most of the gain is branchlessness, not layout. Reported, not
+  adopted (PROPOSAL Q-E1 b, Q-E14).
+- **The witness shape likely trains the branch predictor.** On the 1024-cycled-target pattern the
+  gated witness uses, `SortedArray.get` is 10.9 ns at n = 4096 against 62.5 ns on fresh keys (ratio
+  of medians across separate processes), while the branchless kernels barely move (Eytzinger 16.8
+  vs 21.6 ns). Reading, no branch-miss counter: with a 32 KB key column (inferred to stay in L1 in
+  both patterns) the gap points at the predictor learning the cycle. On that shape SortedArray
+  beats Eytzinger 1.5-2.2x.
+
+### 17.3 Build
+
+An O(n) build from sorted input (a one-compare-per-pair strictly-ascending door, then two
+in-order walks) took 2.5 / 9.3 / 55.7 ms at n = 1e5 / 1e6 / 1e7 against SortedArray.build's
+6.0 / 45.7 / 440.6 ms, which sorts unsorted input (not like for like; one run of 5 repeats, host
+QUIET at that call).
+
+Verdict proposed: decline C2 as registered (PROPOSAL Q-E1 a); the in-cache branchless finding is
+a separate, not-yet-registered question. Ruling pending.
