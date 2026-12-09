@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Testing
+
+- The A/B tool's BUSY probe (`test/tools/HeapAB.mjs` `busyOf`, REPORTED tier, in no npm script)
+  now fails closed on a `ps` text that lists one pid twice with different ppids: the BUSY line
+  reads `count=unknown detail=pid <p> listed twice with ppid <a> and <b>`. 1.6.1 walked the
+  ppid of the first row, which could skip a busy node that the pid's other row places off the
+  ancestor chain. Rows of one pid with the same ppid are still each judged, as in 1.6.1 (a busy
+  node outside the ancestor chain counts once per row). Nothing was timed for this change.
+- `test/HeapABFix.test.mjs`: 34 tests (32 in 1.6.1; the duplicate-pid row now gates the
+  fail-closed rule, plus one same-ppid row and one end-to-end row for the `count=unknown` path).
+
+### Docs
+
+- LEDGER new entry #71 (the duplicate-pid rule of the BUSY probe).
+
 ## [1.6.1] - 2026-12-09
 
 ### Fixed

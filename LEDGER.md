@@ -7,9 +7,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
-C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D)
-were added after the first pass.
-A new entry takes the next free number (#71 on) and is placed at the end of its section; existing
+C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
+#71 (end of B) were added after the first pass.
+A new entry takes the next free number (#72 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -30,7 +30,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
    to 30 bits beats `>>> 0`. *(#17, #18, #19, #20, #29, #30)*
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
-   a rejected op leaves byte-identical state. *(#10, #24, #25, #26, #47, #64)*
+   a rejected op leaves byte-identical state. *(#10, #24, #25, #26, #47, #64, #71)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -346,6 +346,34 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     on a 2^31-slot heap; the real methods are shown only at the right bound.
     *Source: c2d1631 / e8e0d2ae (LogN.js, class QuadHeap); test/QuadHeapBoundary.test.mjs;
     decisions/0023-quadheap.md (D-QH4).*
+
+71. **A ppid walk over `ps` rows must not pick one of two rows that disagree: a pid listed twice
+    with different ppids makes the BUSY count unknown.**
+    Found by the p13 qa (FINDING 1, 2026-12-09) in the A/B tool of commit eaf51aa: `busyOf`
+    (`test/tools/HeapAB.mjs`, sha8 58500eeb at a2ce026) kept the ppid of the FIRST row of a pid. On
+    a text where pid 300 reads ppid 200 (a busy node) in one row and ppid 1 in the other, the walk
+    ran 400 -> 300 -> 200 -> 1, skipped node 200 as an ancestor and printed count 0; the same rows
+    in the other order printed count 1. The row order decided whether a busy node was counted:
+    fail-open. Rulings (maintainer, verbatim): "Fix after 1.6.1 (Recommended)"; F1-Q1 "Differing
+    ppid (Recommended)" = ANY pid anywhere in the text with two rows of different ppid gives count
+    null (`count=unknown`, detail `pid <p> listed twice with ppid <a> and <b>`); same-ppid
+    duplicates are each judged as before. Fixed in the f1 unit, 2026-12-10 (HeapAB.mjs sha8
+    69b61091).
+    Gates (DETERMINISTIC, `test/HeapABFix.test.mjs`, 34 rows): the DIFFERENT-ppids row (DUP, its
+    mirror, a conflict in a third row, the own pid, an off-chain pid, pid 1, two conflicts, and the
+    precedence against "not understood" and "no own row"); the SAME-ppid row; an end-to-end row
+    whose fake `ps` lists the tool's pid under two ppids and whose five BUSY lines must all read
+    `count=unknown`. That row also gates busyProbe's null -> 0 path (p12 review survivor B20),
+    which no row reached before. Revert check: the 1.6.1 tool reads 32 / 2 under the new file
+    (the DIFFERENT-ppids row and the end-to-end row red). Review r1
+    caught 12 mutants; `pidGt1` (the check skipped for pid <= 1) survived it and is caught by the
+    pid-1 case added in round 2.
+    Lesson: when two sources of one fact disagree, the reading is unknown; a rule that picks the
+    first one turns the input order into a verdict.
+    Limits (law 8): one host, untimed; the end-to-end row skips with a reason where the row of #70
+    skips (a node other than the pinned v26.8.2, no git or pinned commits, win32).
+    *Source: .handoff/evidence/f1/ (coder/, review-r1/, fix-r1/, review-r2/);
+    test/HeapABFix.test.mjs; .handoff/archive/1.6.1/NEXT-p13-final.md (FINDING 1).*
 
 ---
 

@@ -16,10 +16,12 @@
  *
  * p13 boundary rows (review survivors C9, B11, B12, M3, M4): the bindBuilds roll-back (A1), busyOf on a
  * duplicate pid, on a pid <= 1 without a row and on chains that break deeper or loop (A4), and the argv
- * record of the E2E fake ps. Exceptions to "never from the tool code", where H1 is silent and the row pins
- * what the tool does (AS-BUILT, marked at the row): the duplicate-pid row (first row wins: FAIL-OPEN, p13
- * qa FINDING 1), an own pid given as a string, and the pcpu forms the row pattern reads (`10`) or refuses
- * (`1e2`, `.5`, `5.`).
+ * record of the E2E fake ps. The duplicate-pid rows gate ruling F1-Q1 (p13 qa FINDING 1, fixed after
+ * 1.6.1): a pid with two rows of DIFFERENT ppids gives count null and names the pid and both ppids;
+ * same-ppid rows are each judged. One more E2E row checks that `check` prints that null as count=unknown
+ * (p12 review survivor B20). Exceptions to "never from the tool code", where H1 is silent and the row pins
+ * what the tool does (AS-BUILT, marked at the row): an own pid given as a string, and the pcpu forms the
+ * row pattern reads (`10`) or refuses (`1e2`, `.5`, `5.`).
  *
  * Rows that spawn `check` need node v26.8.2, git and both pinned commits (5df09a8, c2d1631); each skips
  * WITH A REASON otherwise. The real-ps row skips on win32. Pure rows always run.
@@ -520,6 +522,12 @@ test('HFIX A4 every busyOf detail round-trips through HeapABStat busyLine + pars
         [psText([[300, 400, '0.0', 'sh'], [400, 300, '1.0', 'node'], [500, 1, '20.0', 'node']]), 400],
         [psText([[1, 0, '0.0', 'init'], [400, 1, '0.0', 'node']]), 400],
         [psText([[1, 0, '0.0', 'init'], [400, 1, '0.0', 'node'], [14, 1, '20.0', '/opt/my dir/node']]), 400],
+        // ruling F1-Q1: a ppid conflict (on the chain, mirrored, on the own pid, off the chain), and same-ppid duplicates
+        [psText([[1, 0, '0.0', 'init'], [300, 200, '0.0', 'sh'], [400, 300, '5.0', 'node'], [300, 1, '0.0', 'sh']]), 400],
+        [psText([[1, 0, '0.0', 'init'], [300, 1, '0.0', 'sh'], [400, 300, '5.0', 'node'], [300, 200, '0.0', 'sh']]), 400],
+        [psText([[1, 0, '0.0', 'init'], [400, 100, '5.0', 'node'], [400, 1, '5.0', 'node']]), 400],
+        [psText([[1, 0, '0.0', 'init'], [400, 1, '5.0', 'node'], [600, 1, '0.0', 'sh'], [600, 4294967295, '0.0', 'sh']]), 400],
+        [psText([[1, 0, '0.0', 'init'], [400, 1, '5.0', 'node'], [500, 1, '20.0', 'node'], [500, 1, '20.0', 'node']]), 400],
     ];
     for (let i = 0; i < fixtures.length; i++) {
         const r = busyOf(fixtures[i][0], fixtures[i][1]);
@@ -534,13 +542,21 @@ test('HFIX A4 every busyOf detail round-trips through HeapABStat busyLine + pars
 
 // --- A4 boundaries (p13; review r1 survivors B11, B12 and the breaks the row above does not reach) -----
 // The H1 rule written here on rows (not text), as the second oracle of the new rows and the source of
-// their controls. H1 is silent on a pid listed twice: `dup` picks which row gives its ppid ('first' is the
-// AS-BUILT rule and the default, 'last' the other reading; neither is an H1 rule). One WRONG variant:
+// their controls. A pid listed twice follows ruling F1-Q1 by default: two rows of one pid with DIFFERENT
+// ppids (anywhere in the rows) give count null and `pid <p> listed twice with ppid <a> and <b>` (the first
+// conflict in row order, a = the first-seen ppid); rows with the SAME ppid are each judged. `dup` turns the
+// ruling off for the control row only, to show WHY it exists: 'first' = the first row gives the ppid (the
+// fail-open rule of 1.6.1), 'last' = the last row does (the other reading). One WRONG variant:
 // open = a chain that did not end at a pid <= 1 excuses every busy node (the fail-open reading).
 function refBusy(rows, own, opt) {
-    const last = Boolean(opt && opt.dup === 'last'), open = Boolean(opt && opt.open);
+    const dup = opt && opt.dup, open = Boolean(opt && opt.open);
     const parentOf = new Map();
-    for (const r of rows) if (last || !parentOf.has(r[0])) parentOf.set(r[0], r[1]);
+    for (const r of rows) {
+        if (!parentOf.has(r[0])) { parentOf.set(r[0], r[1]); continue; }
+        if (parentOf.get(r[0]) === r[1]) continue;
+        if (dup === 'last') parentOf.set(r[0], r[1]);
+        else if (dup !== 'first') return { count: null, detail: 'pid ' + r[0] + ' listed twice with ppid ' + parentOf.get(r[0]) + ' and ' + r[1] };
+    }
     const self = [own];
     let rooted = false;
     for (let p = parentOf.get(own); !self.includes(p); p = parentOf.get(p)) {
@@ -558,9 +574,9 @@ function refBusy(rows, own, opt) {
 }
 
 // own = 400. Pid 300 is listed TWICE: its first row says the parent is the busy node 200, its second says 1.
-// FAIL-OPEN, pinned AS-BUILT (p13 qa FINDING 1, test/tools/HeapAB.mjs:398): first-row-wins reads count 0
-// here -- the busy node 200 is skipped although the second row of 300 denies that it is an ancestor. This
-// row records what the tool does, not what it should do: a fix that fails closed on a duplicate changes it.
+// p13 qa FINDING 1, fixed under ruling F1-Q1: 1.6.1 took the first row (count 0, the busy node 200 skipped
+// although the second row of 300 denies that it is an ancestor: FAIL-OPEN). The text cannot say which row
+// is true, so busyOf now returns count null and names the pid and both ppids, in either row order.
 const DUP = [
     [1, 0, '0.0', 'init'],
     [200, 1, '30.0', 'node'],
@@ -568,31 +584,71 @@ const DUP = [
     [400, 300, '5.0', 'node'],
     [300, 1, '0.0', 'sh'],
 ];
+const DUP_MIRROR = [DUP[0], DUP[1], DUP[4], DUP[3], DUP[2]];
+const DUP_NULL = { count: null, detail: 'pid 300 listed twice with ppid 200 and 1' };
+const DUP_MIRROR_NULL = { count: null, detail: 'pid 300 listed twice with ppid 1 and 200' };
+// what the two readings the ruling refuses would print (the control row below)
 const DUP_FIRST = { count: 0, detail: 'none self=400,300,200,1 skipped=200:30.0' };
 const DUP_LAST = { count: 1, detail: '200:30.0 self=400,300,1 skipped=none' };
+// the own pid listed with ppid 100 (a busy node) and with ppid 1
+const OWN2 = [[1, 0, '0.0', 'init'], [100, 1, '50.0', 'node'], [400, 100, '90.0', 'node'], [400, 1, '90.0', 'node']];
+// a conflict OFF the chain: the chain 400 -> 1 is whole; an idle `sh` 600, no ancestor of anything here,
+// is listed with ppid 1 and with ppid 700. The ruling nulls it all the same (a text that lists one pid under
+// two parents is not trusted anywhere).
+const OFF_CHAIN = [[1, 0, '0.0', 'init'], [400, 1, '5.0', 'node'], [500, 1, '20.0', 'node'], [600, 1, '0.0', 'sh'], [700, 1, '0.0', 'sh'], [600, 700, '0.0', 'sh']];
 
-test('HFIX A4 busyOf, a pid listed twice (AS-BUILT, H1 is silent): the FIRST row gives the ppid of the walk, and every row is still judged', () => {
+test('HFIX A4 busyOf, a pid listed twice with two DIFFERENT ppids (ruling F1-Q1, FINDING 1 fixed): count null, the detail names the pid and both ppids, in either row order, on or off the chain', () => {
     const busyOf = need(AB, 'busyOf', 'HeapAB');
-    assert.deepEqual(busyOf(psText(DUP), 400), DUP_FIRST);
-    // the mirrored text (the two rows of 300 swapped): now the first row says 1, and the node 200 is counted
-    const mirror = [DUP[0], DUP[1], DUP[4], DUP[3], DUP[2]];
-    assert.deepEqual(busyOf(psText(mirror), 400), DUP_LAST);
-    // every row is judged: a busy node outside the chain that is listed twice counts twice, in row order
-    const twice = [[1, 0, '0.0', 'init'], [500, 1, '20.0', 'node'], [400, 1, '5.0', 'node'], [500, 1, '11,5', 'node']];
-    assert.deepEqual(busyOf(psText(twice), 400), { count: 2, detail: '500:20.0,500:11.5 self=400,1 skipped=none' });
-    // the own pid listed twice: the ppid of its first row is walked, neither row is counted
-    const own2 = [[1, 0, '0.0', 'init'], [100, 1, '50.0', 'node'], [400, 100, '90.0', 'node'], [400, 1, '90.0', 'node']];
-    assert.deepEqual(busyOf(psText(own2), 400), { count: 0, detail: 'none self=400,100,1 skipped=100:50.0' });
+    const cases = [
+        ['DUP (the first row of 300 says 200)', DUP, 400, DUP_NULL],
+        ['DUP mirrored (the first row of 300 says 1): the row order no longer matters', DUP_MIRROR, 400, DUP_MIRROR_NULL],
+        ['the own pid listed with ppid 100 and 1', OWN2, 400, { count: null, detail: 'pid 400 listed twice with ppid 100 and 1' }],
+        ['an idle pid off the chain', OFF_CHAIN, 400, { count: null, detail: 'pid 600 listed twice with ppid 1 and 700' }],
+        // three rows a, a, b: the conflict is the third row, against the first-seen ppid
+        ['rows 1, 1, 200 of pid 300', [[1, 0, '0.0', 'init'], [300, 1, '0.0', 'sh'], [400, 300, '5.0', 'node'], [300, 1, '0.0', 'sh'], [300, 200, '0.0', 'sh']], 400,
+            { count: null, detail: 'pid 300 listed twice with ppid 1 and 200' }],
+        // two conflicts: the first in ROW order is named (pid 600's second row comes before pid 300's)
+        ['two conflicting pids', [[1, 0, '0.0', 'init'], [300, 1, '0.0', 'sh'], [600, 1, '0.0', 'sh'], [400, 300, '5.0', 'node'], [600, 9, '0.0', 'sh'], [300, 8, '0.0', 'sh']], 400,
+            { count: null, detail: 'pid 600 listed twice with ppid 1 and 9' }],
+        // a conflict and NO own row: the conflict is the reason (it comes first)
+        ['a conflict and no own row', DUP, 999, { count: null, detail: 'pid 300 listed twice with ppid 200 and 1' }],
+        ['a pid <= 1 is no exception: pid 1 listed with ppid 0 and 5', [[1, 0, '0.0', 'init'], [400, 1, '5.0', 'node'], [1, 5, '0.0', 'init']], 400, { count: null, detail: 'pid 1 listed twice with ppid 0 and 5' }],
+    ];
+    for (const [label, rows, own, want] of cases) {
+        assert.deepEqual(busyOf(psText(rows), own), want, label);
+        assert.deepEqual(refBusy(rows, own), want, label + ': the reference disagrees with the literal');
+    }
+    // a malformed line comes first: a conflict in a text that is not understood is reported as not understood
+    const bad = busyOf(psText(DUP) + 'garbage\n', 400);
+    assert.equal(bad.count, null);
+    assert.match(bad.detail, /^ps output not understood \(1 bad lines, 5 read\)$/);
 });
 
-test('HFIX A4 control: on the duplicate-pid fixture a first-row-wins and a last-row-wins reference differ in self AND in count (pure, no tool)', () => {
+test('HFIX A4 busyOf, a pid listed twice with the SAME ppid is no conflict: every row is judged (unchanged from 1.6.1)', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    // a busy node outside the chain that is listed twice counts twice, in row order (over-counting fails closed)
+    const twice = [[1, 0, '0.0', 'init'], [500, 1, '20.0', 'node'], [400, 1, '5.0', 'node'], [500, 1, '11,5', 'node']];
+    assert.deepEqual(busyOf(psText(twice), 400), { count: 2, detail: '500:20.0,500:11.5 self=400,1 skipped=none' });
+    assert.deepEqual(refBusy(twice, 400), { count: 2, detail: '500:20.0,500:11.5 self=400,1 skipped=none' });
+    // byte-identical duplicate rows on the chain (300) and of the own pid: not null, the chain walks through
+    const same = [[1, 0, '0.0', 'init'], [300, 1, '0.0', 'sh'], [400, 300, '5.0', 'node'], [300, 1, '0.0', 'sh'], [400, 300, '5.0', 'node'], [500, 1, '20.0', 'node']];
+    const want = { count: 1, detail: '500:20.0 self=400,300,1 skipped=none' };
+    assert.deepEqual(busyOf(psText(same), 400), want);
+    assert.deepEqual(refBusy(same, 400), want);
+});
+
+test('HFIX A4 control, the record of WHY ruling F1-Q1 nulls a conflict: on the duplicate-pid fixture a first-row-wins and a last-row-wins reading differ in self AND in count (pure, no tool)', () => {
     const first = refBusy(DUP, 400, { dup: 'first' }), last = refBusy(DUP, 400, { dup: 'last' });
     assert.deepEqual(first, DUP_FIRST);
     assert.deepEqual(last, DUP_LAST);
-    assert.notEqual(first.count, last.count, 'the fixture must tell the two rules apart by count');
+    assert.notEqual(first.count, last.count, 'the fixture must tell the two readings apart by count');
     assert.notEqual(/self=(\S+)/.exec(first.detail)[1], /self=(\S+)/.exec(last.detail)[1], 'and by self');
-    // without the second row of 300 the two rules agree: the difference is the duplicate and nothing else
+    // the ruled reference refuses both: count null, in either row order
+    assert.deepEqual(refBusy(DUP, 400), DUP_NULL);
+    assert.deepEqual(refBusy(DUP_MIRROR, 400), DUP_MIRROR_NULL);
+    // without the second row of 300 all three agree: the difference is the duplicate and nothing else
     assert.deepEqual(refBusy(DUP.slice(0, 4), 400, { dup: 'last' }), refBusy(DUP.slice(0, 4), 400, { dup: 'first' }));
+    assert.deepEqual(refBusy(DUP.slice(0, 4), 400), refBusy(DUP.slice(0, 4), 400, { dup: 'first' }));
     // the reference is no strawman: on the plan fixture it gives the plan detail
     assert.deepEqual(refBusy(CHAIN, 400), { count: 1, detail: CHAIN_DETAIL });
 });
@@ -848,6 +904,51 @@ test('HFIX A4 E2E: with a fake ps first on PATH, `HeapAB.mjs check` exits 0 and 
     assert.equal(lines.length, 5, 'BUSY lines:\n' + lines.join('\n'));
     const re = new RegExp('^BUSY at=\\S+ count=1 detail=77004:55\\.0 self=' + pid + ',77003,77002(,77001)? skipped=77002:10\\.9$');
     for (const l of lines) assert.match(l, re);
+    assert.deepEqual(readdirSync(tmp).filter((x) => x.startsWith('logn-heapab-')), [], 'check left a staged dir behind');
+});
+
+// B20 (p12 review survivor): busyProbe's null -> `count=unknown` path, end to end. The fake ps lists its own
+// parent -- the tool's pid -- twice with two different ppids (ruling F1-Q1), so every BUSY line must read
+// count=unknown with the named conflict; a probe that maps null to 0, or a busyOf that keeps the first row,
+// prints a number instead. Per the tool header, a BUSY line is printed, never judged: check still exits 0.
+test('HFIX A4 E2E (B20): a fake ps that lists the tool pid under two ppids makes `HeapAB.mjs check` print 5 BUSY lines with count=unknown and the conflict, exit 0', { skip: SPAWN_SKIP || PS_SKIP }, () => {
+    const dir = scratch('hfix-fakeps-dup-');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const script = [
+        '#!/bin/sh',
+        'echo "$PPID" > "' + join(dir, 'ppid.txt') + '"',
+        'printf "%s\\n" "$@" >> "' + join(dir, 'args.txt') + '"',
+        'echo "$PPID 77003 20.0 node"',
+        'echo "77003 1 0.0 sh"',
+        'echo "77004 1 55.0 node"',
+        'echo "$PPID 77009 20.0 node"',
+        '',
+    ].join('\n');
+    writeFileSync(join(bin, 'ps'), script);
+    chmodSync(join(bin, 'ps'), 0o755);
+    const tmp = scratch('hfix-check-dup-tmp-');
+    const env = cleanEnv({ PATH: bin + delimiter + (process.env.PATH || ''), TMPDIR: tmp, TMP: tmp, TEMP: tmp });
+    const r = spawnSync(process.execPath, [TOOL, 'check'], {
+        encoding: 'utf8', timeout: SPAWN_TIMEOUT, killSignal: 'SIGKILL', cwd: ROOT, env, maxBuffer: 64 << 20,
+    });
+    assert.equal(r.error, undefined, 'spawn failed or timed out: ' + String(r.error));
+    const pid = readFileSync(join(dir, 'ppid.txt'), 'utf8').trim();
+    assert.match(pid, /^\d+$/, 'the fake ps never ran');
+    assert.deepEqual(argvRecordProblems(readFileSync(join(dir, 'args.txt'), 'utf8'), AB.PS_ARGS, 5), [], 'the argv record of the fake ps');
+    const lines = String(r.stdout).split('\n').filter((l) => l.startsWith('BUSY '));
+    assert.equal(lines.length, 5, 'BUSY lines:\n' + lines.join('\n'));
+    const want = ' count=unknown detail=pid ' + pid + ' listed twice with ppid 77003 and 77009';
+    for (const l of lines) {
+        assert.match(l, /^BUSY at=\S+ count=/);
+        assert.equal(l.slice(l.indexOf(' count=')), want, l);
+    }
+    // the lines read back as null counts with the same detail
+    const back = parseLog(lines.join('\n') + '\n').busy;
+    assert.equal(back.length, 5);
+    for (const b of back) assert.deepEqual([b.count, b.detail], [null, want.slice(' count=unknown detail='.length)]);
+    // the tool's exit code with an unknown count (header: BUSY lines are labelled by the orchestrator)
+    assert.equal(r.status, 0, 'check exit ' + r.status + '\n' + tail(r));
     assert.deepEqual(readdirSync(tmp).filter((x) => x.startsWith('logn-heapab-')), [], 'check left a staged dir behind');
 });
 

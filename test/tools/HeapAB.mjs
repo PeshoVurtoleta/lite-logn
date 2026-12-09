@@ -43,8 +43,10 @@
  * the ppid chain of the same `ps` output, followed from this pid (a wrapper node that launched the
  * run through a shell is a grandparent). `self=` prints that chain; `skipped=` the busy nodes in
  * it, which are not counted. The chain ends at pid <= 1, at a pid `ps` printed no row for and at
- * a repeated pid, and every process outside it is counted: a chain that cannot be followed hides
- * nothing. `count=unknown` = `ps` failed, a row was not understood, or this pid has no row.
+ * a pid already in the chain (a cycle), and every process outside it is counted: a chain that cannot be followed hides
+ * nothing. `count=unknown` = `ps` failed, a row was not understood, a pid has two rows with
+ * different ppids (anywhere in the text: the chain cannot be trusted), or this pid has no row.
+ * Rows of one pid with the same ppid are each judged.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -377,7 +379,11 @@ export const PS_ARGS = Object.freeze(['-A', '-o', 'pid=', '-o', 'ppid=', '-o', '
  *   detail  `<list|none> self=<own,parent,...> skipped=<list|none>`, a list being `pid:pcpu` joined
  *           by `,` in row order (pcpu printed with `.`). `self` is the ancestor chain; `skipped`
  *           the busy nodes in it (ownPid left out), which are not counted. When count is null:
- *           the reason (`ps output not understood (..)`, `own pid <n> not in ps output`).
+ *           the reason, the first that applies: `ps output not understood (..)`, `pid <p> listed
+ *           twice with ppid <a> and <b>` (p = the pid of the first row, in row order, whose ppid
+ *           differs from the ppid of that pid's first row; a = the ppid of that first row, b = the
+ *           ppid of the differing row; on or off the chain), `own pid <n> not in ps output`.
+ * A pid listed twice with the same ppid is not a conflict: every row of it is judged.
  * The chain follows the ppid column from ownPid. A pid <= 1 is listed and ends it; a pid without
  * a row and a pid already listed end it unlisted. Every row outside the chain is judged, so a
  * chain that breaks early can only add to the count.
@@ -386,7 +392,7 @@ export function busyOf(psText, ownPid) {
     const lines = String(psText).split('\n');
     const pids = [], pcpus = [], busy = [];
     const parentOf = new Map();
-    let bad = 0;
+    let bad = 0, clash = '';
     for (let i = 0; i < lines.length; i++) {
         if (lines[i].trim() === '') continue;
         const m = /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+(?:[.,][0-9]+)?)\s+(.*)$/.exec(lines[i]);
@@ -395,9 +401,12 @@ export function busyOf(psText, ownPid) {
         pids.push(pid);
         pcpus.push(cpu);
         busy.push((name === 'node' || name.slice(-5) === '/node') && !(Number(cpu) < BUSY_PCPU));
-        if (!parentOf.has(pid)) parentOf.set(pid, Number(m[2]));
+        const ppid = Number(m[2]);
+        if (!parentOf.has(pid)) parentOf.set(pid, ppid);
+        else if (clash === '' && parentOf.get(pid) !== ppid) clash = 'pid ' + pid + ' listed twice with ppid ' + parentOf.get(pid) + ' and ' + ppid;
     }
     if (bad > 0 || pids.length === 0) return { count: null, detail: 'ps output not understood (' + bad + ' bad lines, ' + pids.length + ' read)' };
+    if (clash !== '') return { count: null, detail: clash };
     if (!parentOf.has(ownPid)) return { count: null, detail: 'own pid ' + flat(ownPid) + ' not in ps output' };
     const self = [ownPid], inSelf = new Set(self);
     for (let p = parentOf.get(ownPid); !inSelf.has(p); p = parentOf.get(p)) {
