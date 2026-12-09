@@ -7,8 +7,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
-C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C) were added after the first pass.
-A new entry takes the next free number (#69 on) and is placed at the end of its section; existing
+C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D)
+were added after the first pass.
+A new entry takes the next free number (#71 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -547,6 +548,49 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     out/r1-facts.txt, out/timed-20261208T031822Z.log); .handoff/evidence/c3-g2r/
     ab-inl-20261208T021804Z.log; decisions/0023-quadheap.md.*
 
+    2026-12-09: the harness fix of Q-R2 and Q-R3 landed in commit eaf51aa (rulings Q-H1 "Ship as a
+    1.6.1 patch", Q-H2 "One new strict A/B later"). `test/tools/HeapABChild.mjs` (sha8 241b1f0c)
+    exports `HOLD_N` (8), `bindBuilds(P, C, T, S, lane)` and `heldOf()`: the child holds one EMPTY
+    capacity-8 heap per kernel column for the life of the process (6 in lanes inl and scav, 4 in
+    noinl), made before the lane runs. `test/tools/HeapAB.mjs` (sha8 58500eeb) exports `PS_ARGS` (it
+    adds the ppid column) and the pure `busyOf(psText, ownPid)`; the BUSY probe skips its own ancestor
+    chain, and its detail reads `<pid:pcpu,..|none> self=<chain> skipped=<busy ancestors|none>`; its
+    UNPROVEN list gained one line, no family-wise guard (the rule is per cell; no number).
+    `test/tools/HeapABStat.mjs` (68addbab) and `test/HeapAB.test.mjs` (f35cc385) are unchanged.
+    Nothing was timed in that unit: this paragraph claims nothing about the size of the transient,
+    and "the tool now holds one heap per column" is all it says. The next strict A/B (Q-H2, owed;
+    the maintainer schedules it, NOT run) is a NEW measurement: it is not comparable cell for cell
+    with the 1.6.0 logs above. The spent non-inlined log reads `BUSY at=start count=1
+    detail=11941:10.9` (its line 35; the four later probes read count=0); it records neither the
+    tool's pid nor any ancestor pid, so it cannot show whether pid 11941 was an ancestor (its prov
+    file: "NOT IDENTIFIED ..."). From eaf51aa on, `self=` and `skipped=` answer that. Whoever labels a
+    run QUIET or PRELIMINARY must read `skipped=` too: a busy ancestor is printed and not counted
+    (ruling Q-R3, 2026-12-08). No tracked file pins a tool sha (the tool prints its shas in its PROV
+    lines); the shas 18cd7899 / 68addbab / 63a0e5c5 in decisions/0023 are the record of the spent
+    1.6.0 runs and stay. The "later unit" wording of this entry above is a record of 2026-12-08;
+    this paragraph answers it.
+    *Source: commit eaf51aa; test/HeapABFix.test.mjs; .handoff/PLAN-hfix.md;
+    .handoff/evidence/hfix/review-r1/verdict.txt and review-r2/verdict.txt;
+    .handoff/evidence/c3-g2r/ab-noinl-20261208T022411Z.log (+ its .prov.txt).*
+
+69. **Six held capacity-8 heaps do not show in an `arrayBuffers` reading, so "held before the
+    baseline" cannot be gated through RETAIN.**
+    Harness-fix unit, 2026-12-09 (commit eaf51aa). A JSDoc in `test/tools/HeapABChild.mjs` claimed the
+    held heaps "are part of the lane's first arrayBuffers reading". The review probed it: with
+    `bindBuilds('inl')` and its 6 held heaps, the process `arrayBuffers` read 137777 -> 137777, delta
+    0. Controls, 6 heaps each: capacity 8 -> 0, capacity 9 -> 432, 16 -> 768, 4096 -> 393216 (bytes).
+    The tool's RETAIN start reading was 334385 with the tools of commit 085ab43 and with the new tools,
+    inl and noinl. The claim was false and was removed in the fix round.
+    Lesson: a "held before the baseline" claim was not observable through an `arrayBuffers` reading, so
+    no row may be written as if it were. The hold is gated by the exported seam, a retention probe and
+    a text-order gate instead: rows A1, A2 and A3 of `test/HeapABFix.test.mjs` (the held set per lane
+    through `heldOf()`; the held heaps stay alive over 8 `gc()` cycles while their un-held twins are
+    collected; `HeapABChild.mjs` main binds the builds before the dispatch).
+    Why capacity 8 reads 0 was NOT investigated in this cycle (any mechanism is not verified here).
+    Limits (law 8): one host (PRELIMINARY, load1 3.01), one probe run, untimed, node v26.8.2.
+    *Source: .handoff/evidence/hfix/review-r1/verdict.txt (ABPROBE, item 9, blocker 1) and
+    review-r2/verdict.txt (items 1-2); test/HeapABFix.test.mjs (A1, A2, A3).*
+
 ---
 
 ## D. Test-gate lessons
@@ -653,6 +697,25 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     call sites outside loops + 6 script-pin rows + 4 teeth rows from two looped call sites
     (measured - 1 of the `_lcgNext` gate).
     *Source: test/LiteUtils.test.mjs (sections h, i); test/BinaryHeapPin.test.mjs; decisions/0023.*
+
+70. **A fake binary on PATH must record every call's argv with its boundaries, and the row must compare
+    that record.**
+    Harness-fix unit, 2026-12-09 (commit eaf51aa). The end-to-end row of `test/HeapABFix.test.mjs` runs
+    the A/B tool's `check` lane with a fake `ps` first on PATH. The first fake ignored its arguments,
+    so a tool that called `ps` with the three-column arguments of commit 085ab43 stayed 18 / 18 green
+    (review r1, B9). After the fix round the fake recorded `"$*"` with `>`; two mutants of
+    `HeapAB.mjs:422` still read 18 / 18: M3 joined the argv into ONE string, M4 passed the old
+    arguments on every call but the last (review r2, M3 and M4). A fake that ignores, joins or
+    overwrites its argv gates nothing about the argv.
+    Closed in the p13 burst: the row appends one argv element per line for every call and compares
+    the whole record with five copies of the exported `PS_ARGS` (rows M3 and M4 of the mutant log: the
+    frozen 18-row file reads 18 / 18 on both, the edited file reads 31 / 32 with the E2E row red on its
+    argv record; M4: "37 argv lines, want 45").
+    Limits (law 8): the row runs only on node v26.8.2 with git and both pinned commits (it skips with a
+    reason elsewhere); two mutants, one host, untimed.
+    *Source: .handoff/evidence/hfix/review-r1/verdict.txt (item 4, B9) and review-r2/verdict.txt
+    (item 3, M3, M4); .handoff/evidence/p13/qa/mutants.txt (M3, M4); test/HeapABFix.test.mjs (the
+    E2E row, `argvRecordProblems`).*
 
 ---
 

@@ -14,6 +14,13 @@
  *   A4  busyOf (pure, ps text fixtures), the real `ps`, and one E2E `check` with a fake `ps` first on PATH
  *   A6  doc gate: the ruled QuadHeap order-caveat phrase at the claim sites, the old wording nowhere
  *
+ * p13 boundary rows (review survivors C9, B11, B12, M3, M4): the bindBuilds roll-back (A1), busyOf on a
+ * duplicate pid, on a pid <= 1 without a row and on chains that break deeper or loop (A4), and the argv
+ * record of the E2E fake ps. Exceptions to "never from the tool code", where H1 is silent and the row pins
+ * what the tool does (AS-BUILT, marked at the row): the duplicate-pid row (first row wins: FAIL-OPEN, p13
+ * qa FINDING 1), an own pid given as a string, and the pcpu forms the row pattern reads (`10`) or refuses
+ * (`1e2`, `.5`, `5.`).
+ *
  * Rows that spawn `check` need node v26.8.2, git and both pinned commits (5df09a8, c2d1631); each skips
  * WITH A REASON otherwise. The real-ps row skips on win32. Pure rows always run.
  * Child env of every spawn = this process's env minus LOGN_LIB and NODE_OPTIONS.
@@ -168,6 +175,151 @@ test('HFIX A1 bindBuilds throws: a second call, C === T (holds nothing), a build
         const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
         assert.throws(() => bind(b[0], b[1], b[2], b[3], 'bogus'), Error, 'an unknown lane must throw');
         assert.equal(heldOf().length, 0, 'an unknown lane must hold nothing');
+    }
+});
+
+// --- A1 roll-back (p13; review r1 survivor C9) ---------------------------------------------------------
+// H1 + review r2 item 2: a constructor that throws while the held heaps are being made leaves the ENTRY
+// state -- nothing bound, nothing held -- and what the constructor threw comes back (the same object).
+// Fixture: namespace-shaped builds made of the real classes of four live LogN.js instances, every column's
+// class replaced by a subclass whose constructor counts itself in `made` and runs hook(column, nth) first.
+// Column order (plan A1): 0 bhP, 1 bhC, 2 bhT, 3 bhS, 4 qhC, 5 qhS = [index of the build, class name].
+const HOLD_COLS = [[0, 'BinaryHeap'], [1, 'BinaryHeap'], [2, 'BinaryHeap'], [3, 'BinaryHeap'], [1, 'QuadHeap'], [3, 'QuadHeap']];
+function hookedBuilds(b, hook) {
+    const made = [0, 0, 0, 0, 0, 0];
+    const builds = b.map((m) => ({ BinaryHeap: m.BinaryHeap, QuadHeap: m.QuadHeap }));
+    for (let col = 0; col < HOLD_COLS.length; col++) {
+        const bi = HOLD_COLS[col][0], name = HOLD_COLS[col][1];
+        builds[bi][name] = class extends b[bi][name] {
+            constructor(n, kind) { made[col]++; hook(col, made[col]); super(n, kind); }
+        };
+    }
+    return { builds, made };
+}
+// runs fn; a thrown `undefined` is told from no throw
+function caught(fn) {
+    try { fn(); } catch (e) { return { threw: true, value: e }; }
+    return { threw: false, value: undefined };
+}
+// the columns whose constructor ran when column `col` threw: 0 .. col once each
+function madeUpTo(col) {
+    const want = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i <= col; i++) want[i] = 1;
+    return want;
+}
+
+test('HFIX A1 roll-back: a constructor that throws in column qhC (4 heaps made) leaves nothing held, its own error comes back, and the same instance then binds the full set', async () => {
+    for (const lane of ['inl', 'scav']) {
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        const b = await fourBuilds();
+        const boom = new Error('hfix: marked constructor error');
+        const fx = hookedBuilds(b, (col) => { if (col === 4) throw boom; });
+        const r = caught(() => bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], lane));
+        assert.equal(r.threw, true, lane + ': bindBuilds must throw');
+        assert.equal(r.value, boom, lane + ': what the constructor threw must come back (the same object)');
+        assert.deepEqual(fx.made, [1, 1, 1, 1, 1, 0], lane + ': the fixture must throw AFTER four heaps were made');
+        assert.deepEqual(heldOf(), [], lane + ': nothing held after the roll-back');
+        // "nothing bound": a bound instance refuses a second call (the row above), so this call passing is the proof
+        bind(b[0], b[1], b[2], b[3], lane);
+        const held = heldOf();
+        assert.equal(held.length, 6, lane + ': the full set, not the full set on top of a partial one');
+        assert.deepEqual(holdProblems(held, lane, b), [], lane + ': the held set after the roll-back');
+        assert.throws(() => bind(b[0], b[1], b[2], b[3], lane), Error, lane + ': bound now, a further call must throw');
+        assert.equal(heldOf().length, 6);
+    }
+});
+
+// the title names four of the thrown values; the row throws seven (null, undefined, NaN, -0, 0, '', false)
+test('HFIX A1 roll-back boundaries: the throw in the first, second and last column of inl / scav / noinl, twice in a row, and a thrown null / undefined / NaN / -0', async () => {
+    const b = await fourBuilds();
+    for (const [lane, col] of [['inl', 0], ['inl', 1], ['inl', 4], ['inl', 5], ['scav', 0], ['scav', 5], ['noinl', 0], ['noinl', 1], ['noinl', 2], ['noinl', 3]]) {
+        const at = lane + ' column ' + col;
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        for (let round = 0; round < 2; round++) {            // twice in a row on the SAME instance
+            const boom = new Error('hfix: marked ' + at + ' round ' + round);
+            const fx = hookedBuilds(b, (c) => { if (c === col) throw boom; });
+            const r = caught(() => bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], lane));
+            assert.equal(r.threw, true, at + ': bindBuilds must throw (round ' + round + ')');
+            assert.equal(r.value, boom, at + ': the same error object (round ' + round + ')');
+            assert.deepEqual(fx.made, madeUpTo(col), at + ': the constructors that ran (round ' + round + ')');
+            assert.deepEqual(heldOf(), [], at + ': nothing held (round ' + round + ')');
+        }
+        bind(b[0], b[1], b[2], b[3], lane);
+        assert.deepEqual(holdProblems(heldOf(), lane, b), [], at + ': the held set after two roll-backs');
+    }
+    // not every thrown value is an Error: each one comes back as itself, and each time nothing stays held
+    const ch = await freshChild();
+    const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+    const values = [null, undefined, NaN, -0, 0, '', false];
+    for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        const fx = hookedBuilds(b, (c) => { if (c === 4) throw v; });
+        const r = caught(() => bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], 'inl'));
+        assert.equal(r.threw, true, 'value ' + i + ': bindBuilds must throw');
+        assert.ok(Object.is(r.value, v), 'value ' + i + ': the thrown value must come back as itself');
+        assert.deepEqual(heldOf(), [], 'value ' + i + ': nothing held');
+    }
+    bind(b[0], b[1], b[2], b[3], 'inl');
+    assert.deepEqual(holdProblems(heldOf(), 'inl', b), [], 'the held set after ' + values.length + ' roll-backs on one instance');
+});
+
+test('HFIX A1 roll-back control: the same fixture with constructors that do not throw binds and holds 6 / 6 / 4; in lane noinl a throwing QuadHeap is never built', async () => {
+    const b = await fourBuilds();
+    for (const lane of ['inl', 'scav', 'noinl']) {
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        const fx = hookedBuilds(b, () => {});
+        bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], lane);
+        assert.deepEqual(fx.made, lane === 'noinl' ? [1, 1, 1, 1, 0, 0] : [1, 1, 1, 1, 1, 1], lane + ': the fixture reaches the hold loop');
+        assert.deepEqual(holdProblems(heldOf(), lane, fx.builds), [], lane + ': the fixture classes are held');
+    }
+    // one column past the end: noinl has 4 columns, so columns 4 and 5 are never built there
+    const ch = await freshChild();
+    const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+    const fx = hookedBuilds(b, (c) => { if (c >= 4) throw new Error('hfix: a QuadHeap was built in lane noinl'); });
+    bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], 'noinl');
+    assert.deepEqual(fx.made, [1, 1, 1, 1, 0, 0]);
+    assert.deepEqual(holdProblems(heldOf(), 'noinl', fx.builds), []);
+});
+
+test('HFIX A1 roll-back, re-entrant: a constructor that calls bindBuilds is refused with an Error (swallowed: the outer call holds its six once; rethrown: the roll-back); an edit of a mid-hold heldOf() copy reaches nothing', async () => {
+    const b = await fourBuilds();
+    {
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        let inner = null;
+        const fx = hookedBuilds(b, (c) => { if (c === 4) inner = caught(() => bind(b[0], b[1], b[2], b[3], 'inl')); });
+        bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], 'inl');
+        assert.notEqual(inner, null, 'the constructor of column 4 never ran');
+        assert.equal(inner.threw, true, 'a bindBuilds call from inside the hold is a second call: it must throw');
+        assert.ok(inner.value instanceof Error, 'the refusal must be an Error');
+        assert.equal(heldOf().length, 6, 'the refused inner call must add nothing to the held set');
+        assert.deepEqual(holdProblems(heldOf(), 'inl', fx.builds), [], 'the outer call holds its own six');
+    }
+    {
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        let innerErr = null;
+        const fx = hookedBuilds(b, (c) => {
+            if (c !== 4) return;
+            try { bind(b[0], b[1], b[2], b[3], 'inl'); } catch (e) { innerErr = e; throw e; }
+        });
+        const r = caught(() => bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], 'inl'));
+        assert.equal(r.threw, true, 'the refusal thrown out of the constructor must end the outer call');
+        assert.ok(innerErr instanceof Error, 'the inner call must be refused with an Error');
+        assert.equal(r.value, innerErr, 'the outer call throws the same object');
+        assert.deepEqual(heldOf(), [], 'nothing held');
+        bind(b[0], b[1], b[2], b[3], 'inl');
+        assert.deepEqual(holdProblems(heldOf(), 'inl', b), [], 'the held set after the roll-back');
+    }
+    {
+        const ch = await freshChild();
+        const bind = need(ch, 'bindBuilds', 'HeapABChild'), heldOf = need(ch, 'heldOf', 'HeapABChild');
+        const fx = hookedBuilds(b, () => { const copy = heldOf(); copy.length = 0; copy.push(null, 1); });
+        bind(fx.builds[0], fx.builds[1], fx.builds[2], fx.builds[3], 'inl');
+        assert.deepEqual(holdProblems(heldOf(), 'inl', fx.builds), [], 'a copy edited during the hold reached the held set');
     }
 });
 
@@ -380,6 +532,225 @@ test('HFIX A4 every busyOf detail round-trips through HeapABStat busyLine + pars
     }
 });
 
+// --- A4 boundaries (p13; review r1 survivors B11, B12 and the breaks the row above does not reach) -----
+// The H1 rule written here on rows (not text), as the second oracle of the new rows and the source of
+// their controls. H1 is silent on a pid listed twice: `dup` picks which row gives its ppid ('first' is the
+// AS-BUILT rule and the default, 'last' the other reading; neither is an H1 rule). One WRONG variant:
+// open = a chain that did not end at a pid <= 1 excuses every busy node (the fail-open reading).
+function refBusy(rows, own, opt) {
+    const last = Boolean(opt && opt.dup === 'last'), open = Boolean(opt && opt.open);
+    const parentOf = new Map();
+    for (const r of rows) if (last || !parentOf.has(r[0])) parentOf.set(r[0], r[1]);
+    const self = [own];
+    let rooted = false;
+    for (let p = parentOf.get(own); !self.includes(p); p = parentOf.get(p)) {
+        if (p <= 1) { self.push(p); rooted = true; break; }      // listed, then the end
+        if (!parentOf.has(p)) break;                             // a missing row: the end, unlisted
+        self.push(p);
+    }
+    const counted = [], skipped = [];
+    for (const r of rows) {
+        const cpu = String(r[2]).replace(',', '.');
+        if (r[0] === own || !isNodeComm(r[3]) || !(Number(cpu) >= BUSY_PCPU_REF)) continue;
+        (self.includes(r[0]) || (open && !rooted) ? skipped : counted).push(r[0] + ':' + cpu);
+    }
+    return { count: counted.length, detail: (counted.join(',') || 'none') + ' self=' + self.join(',') + ' skipped=' + (skipped.join(',') || 'none') };
+}
+
+// own = 400. Pid 300 is listed TWICE: its first row says the parent is the busy node 200, its second says 1.
+// FAIL-OPEN, pinned AS-BUILT (p13 qa FINDING 1, test/tools/HeapAB.mjs:398): first-row-wins reads count 0
+// here -- the busy node 200 is skipped although the second row of 300 denies that it is an ancestor. This
+// row records what the tool does, not what it should do: a fix that fails closed on a duplicate changes it.
+const DUP = [
+    [1, 0, '0.0', 'init'],
+    [200, 1, '30.0', 'node'],
+    [300, 200, '0.0', 'sh'],
+    [400, 300, '5.0', 'node'],
+    [300, 1, '0.0', 'sh'],
+];
+const DUP_FIRST = { count: 0, detail: 'none self=400,300,200,1 skipped=200:30.0' };
+const DUP_LAST = { count: 1, detail: '200:30.0 self=400,300,1 skipped=none' };
+
+test('HFIX A4 busyOf, a pid listed twice (AS-BUILT, H1 is silent): the FIRST row gives the ppid of the walk, and every row is still judged', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    assert.deepEqual(busyOf(psText(DUP), 400), DUP_FIRST);
+    // the mirrored text (the two rows of 300 swapped): now the first row says 1, and the node 200 is counted
+    const mirror = [DUP[0], DUP[1], DUP[4], DUP[3], DUP[2]];
+    assert.deepEqual(busyOf(psText(mirror), 400), DUP_LAST);
+    // every row is judged: a busy node outside the chain that is listed twice counts twice, in row order
+    const twice = [[1, 0, '0.0', 'init'], [500, 1, '20.0', 'node'], [400, 1, '5.0', 'node'], [500, 1, '11,5', 'node']];
+    assert.deepEqual(busyOf(psText(twice), 400), { count: 2, detail: '500:20.0,500:11.5 self=400,1 skipped=none' });
+    // the own pid listed twice: the ppid of its first row is walked, neither row is counted
+    const own2 = [[1, 0, '0.0', 'init'], [100, 1, '50.0', 'node'], [400, 100, '90.0', 'node'], [400, 1, '90.0', 'node']];
+    assert.deepEqual(busyOf(psText(own2), 400), { count: 0, detail: 'none self=400,100,1 skipped=100:50.0' });
+});
+
+test('HFIX A4 control: on the duplicate-pid fixture a first-row-wins and a last-row-wins reference differ in self AND in count (pure, no tool)', () => {
+    const first = refBusy(DUP, 400, { dup: 'first' }), last = refBusy(DUP, 400, { dup: 'last' });
+    assert.deepEqual(first, DUP_FIRST);
+    assert.deepEqual(last, DUP_LAST);
+    assert.notEqual(first.count, last.count, 'the fixture must tell the two rules apart by count');
+    assert.notEqual(/self=(\S+)/.exec(first.detail)[1], /self=(\S+)/.exec(last.detail)[1], 'and by self');
+    // without the second row of 300 the two rules agree: the difference is the duplicate and nothing else
+    assert.deepEqual(refBusy(DUP.slice(0, 4), 400, { dup: 'last' }), refBusy(DUP.slice(0, 4), 400, { dup: 'first' }));
+    // the reference is no strawman: on the plan fixture it gives the plan detail
+    assert.deepEqual(refBusy(CHAIN, 400), { count: 1, detail: CHAIN_DETAIL });
+});
+
+test('HFIX A4 busyOf: a chain that reaches pid 1 or pid 0 lists it and ends there, with or without a row for it', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    // [rows, own pid, expected]
+    const cases = [
+        [[[100, 1, '0.2', 'zsh'], [400, 100, '5.0', 'node'], [500, 1, '20.0', 'node']], 400, { count: 1, detail: '500:20.0 self=400,100,1 skipped=none' }],
+        [[[100, 0, '0.2', 'zsh'], [400, 100, '5.0', 'node'], [500, 0, '20.0', 'node']], 400, { count: 1, detail: '500:20.0 self=400,100,0 skipped=none' }],
+        // the own parent is 1 / 0 itself, and the text holds the own row only
+        [[[400, 1, '5.0', 'node']], 400, { count: 0, detail: 'none self=400,1 skipped=none' }],
+        [[[400, 0, '5.0', 'node']], 400, { count: 0, detail: 'none self=400,0 skipped=none' }],
+        // a busy ancestor node under a root without a row is still skipped, its busy sibling is counted
+        [[[200, 1, '10.0', 'node'], [400, 200, '5.0', 'node'], [500, 200, '10.0', 'node']], 400, { count: 1, detail: '500:10.0 self=400,200,1 skipped=200:10.0' }],
+        // WITH rows for 1 and 0: the walk ends at 1, pid 0 is never listed
+        [[[0, 0, '0.0', 'kernel_task'], [1, 0, '0.0', 'launchd'], [400, 1, '5.0', 'node']], 400, { count: 0, detail: 'none self=400,1 skipped=none' }],
+        // pid 1 is its own parent
+        [[[1, 1, '0.0', 'init'], [400, 1, '5.0', 'node']], 400, { count: 0, detail: 'none self=400,1 skipped=none' }],
+        // the own pid IS 1 (node as the init of a container): its parent 0 is listed, the busy child is counted
+        [[[1, 0, '5.0', 'node'], [7, 1, '20.0', 'node']], 1, { count: 1, detail: '7:20.0 self=1,0 skipped=none' }],
+    ];
+    for (let i = 0; i < cases.length; i++) {
+        assert.deepEqual(busyOf(psText(cases[i][0]), cases[i][1]), cases[i][2], 'case ' + i);
+        assert.deepEqual(refBusy(cases[i][0], cases[i][1]), cases[i][2], 'case ' + i + ': the reference disagrees with the literal');
+    }
+});
+
+test('HFIX A4 control: a ppid above 1 without a row (2, 3, 99, 2^31 - 1) ends the chain UNLISTED, where ppid 1 and 0 are listed', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    const deep = (gone) => [[100, gone, '0.2', 'zsh'], [400, 100, '5.0', 'node'], [500, 7, '20.0', 'node']];
+    const near = (gone) => [[400, gone, '5.0', 'node'], [500, 7, '20.0', 'node']];
+    for (const gone of [2, 3, 99, 2147483647]) {
+        assert.deepEqual(busyOf(psText(deep(gone)), 400), { count: 1, detail: '500:20.0 self=400,100 skipped=none' }, 'ppid ' + gone + ' of the parent');
+        assert.deepEqual(busyOf(psText(near(gone)), 400), { count: 1, detail: '500:20.0 self=400 skipped=none' }, 'own ppid ' + gone);
+        assert.deepEqual(refBusy(deep(gone), 400), { count: 1, detail: '500:20.0 self=400,100 skipped=none' });
+    }
+    for (const root of [1, 0]) {
+        assert.deepEqual(busyOf(psText(deep(root)), 400), { count: 1, detail: '500:20.0 self=400,100,' + root + ' skipped=none' }, 'ppid ' + root + ' of the parent');
+        assert.deepEqual(busyOf(psText(near(root)), 400), { count: 1, detail: '500:20.0 self=400,' + root + ' skipped=none' }, 'own ppid ' + root);
+    }
+});
+
+// own = 400 in every fixture: [label, rows, expected]. Whatever is not in `self` is counted.
+const BROKEN = [
+    ['400 -> 300 (sh) -> 250 (busy node) -> 200 (no row)', [
+        [1, 0, '0.0', 'init'],
+        [100, 1, '40.0', 'node'],              // above the break: no proven ancestor, so it counts
+        [250, 200, '12.0', 'node'],            // below the break, in self: skipped
+        [300, 250, '0.0', 'sh'],
+        [400, 300, '5.0', 'node'],
+        [500, 1, '55.0', 'node'],
+    ], { count: 2, detail: '100:40.0,500:55.0 self=400,300,250 skipped=250:12.0' }],
+    ['400 -> 300 -> 200 -> 100 -> 50 (no row)', [
+        [1, 0, '0.0', 'init'],
+        [60, 1, '10.0', 'node'],
+        [100, 50, '10.0', 'node'],
+        [200, 100, '0.0', 'sh'],
+        [300, 200, '11.0', 'node'],
+        [400, 300, '5.0', 'node'],
+    ], { count: 1, detail: '60:10.0 self=400,300,200,100 skipped=100:10.0,300:11.0' }],
+    ['a cycle above the own pid: 400 -> 300 -> 200 -> 300', [
+        [1, 0, '0.0', 'init'],
+        [200, 300, '15.0', 'node'],
+        [300, 200, '0.0', 'sh'],
+        [400, 300, '5.0', 'node'],
+        [500, 1, '20.0', 'node'],
+    ], { count: 1, detail: '500:20.0 self=400,300,200 skipped=200:15.0' }],
+    ['a longer cycle: 400 -> 300 -> 200 -> 100 -> 200', [
+        [100, 200, '0.0', 'sh'],
+        [200, 100, '30.0', 'node'],
+        [300, 200, '0.0', 'sh'],
+        [400, 300, '5.0', 'node'],
+        [500, 100, '20.0', 'node'],
+    ], { count: 1, detail: '500:20.0 self=400,300,200,100 skipped=200:30.0' }],
+    ['a parent that is its own parent: 400 -> 300 -> 300', [
+        [300, 300, '25.0', 'node'],
+        [400, 300, '5.0', 'node'],
+        [500, 300, '20.0', 'node'],
+    ], { count: 1, detail: '500:20.0 self=400,300 skipped=300:25.0' }],
+    ['own ppid == own pid', [
+        [1, 0, '0.0', 'init'],
+        [200, 1, '15.0', 'node'],
+        [400, 400, '50.0', 'node'],
+    ], { count: 1, detail: '200:15.0 self=400 skipped=none' }],
+];
+
+test('HFIX A4 busyOf: the chain breaks DEEPER (listed ancestors, then a missing row): the busy node above the break is COUNTED, the busy node below it is skipped', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    for (const [label, rows, want] of BROKEN.slice(0, 2)) assert.deepEqual(busyOf(psText(rows), 400), want, label);
+});
+
+test('HFIX A4 busyOf: a cycle that does not include the own pid ends at the pid already listed; own ppid == own pid lists the own pid once', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    for (const [label, rows, want] of BROKEN.slice(2)) assert.deepEqual(busyOf(psText(rows), 400), want, label);
+});
+
+test('HFIX A4 control: a fail-OPEN reference (an unrooted chain excuses every busy node) reads a lower count on every broken-chain fixture (pure, no tool)', () => {
+    assert.equal(BROKEN.length, 6);
+    for (const [label, rows, want] of BROKEN) {
+        assert.deepEqual(refBusy(rows, 400), want, label + ': the reference disagrees with the literal');
+        const open = refBusy(rows, 400, { open: true });
+        assert.ok(want.count >= 1 && open.count < want.count, label + ': fail-open reads ' + open.count + ', fail-closed ' + want.count);
+    }
+    // on a chain that does reach pid 1 the two readings agree: only a broken chain tells them apart
+    assert.deepEqual(refBusy(CHAIN, 400, { open: true }), refBusy(CHAIN, 400));
+});
+
+// AS-BUILT where H1 is silent: the own pid "400" (a string) is not coerced, so it reads `not in ps output`
+// although the text has a row 400. The other own pids have no row, which H1 names (count null).
+test('HFIX A4 busyOf: an own pid that is null / undefined / NaN / -1 / 400.5 / "400" / 2^53 and a text that is null / undefined / blank give count null (never 0)', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    const owns = [null, undefined, NaN, -1, 400.5, '400', 2 ** 53, Infinity];
+    for (let i = 0; i < owns.length; i++) {
+        const r = busyOf(psText(CHAIN), owns[i]);
+        assert.equal(r.count, null, 'own pid ' + i + ': count');
+        assert.match(r.detail, /^own pid .* not in ps output$/, 'own pid ' + i + ': detail');
+    }
+    const texts = [null, undefined, 0, NaN, '\n', ' \n\t\n\n'];
+    for (let i = 0; i < texts.length; i++) {
+        const r = busyOf(texts[i], 400);
+        assert.equal(r.count, null, 'text ' + i + ': count');
+        assert.match(r.detail, /^ps output not understood/, 'text ' + i + ': detail');
+        assert.ok(!/[\r\n]/.test(r.detail), 'text ' + i + ': a one-line reason');
+    }
+});
+
+// AS-BUILT where H1 is silent: H1 gives no pcpu grammar beyond "`,` may be the decimal mark". That `10`,
+// `100` and `9` are read (and printed as given) and that `1e2`, `.5` and `5.` make the text not understood
+// is what the tool's row pattern does, not a contract.
+test('HFIX A4 busyOf: pids at 2^30, 2^31 - 1, 2^31, 2^32 - 1, 2^32 and 2^53 - 1 are walked and printed exactly; pcpu 10 counts, 9 and 9,99 do not; a malformed pcpu gives count null', () => {
+    const busyOf = need(AB, 'busyOf', 'HeapAB');
+    const big = [
+        [1, 0, '0.0', 'init'],
+        [1073741824, 1, '0.0', 'zsh'],
+        [2147483647, 1073741824, '10.0', 'node'],
+        [2147483648, 2147483647, '0.0', 'sh'],
+        [4294967295, 2147483648, '0.0', 'sh'],
+        [4294967296, 4294967295, '12.5', 'node'],
+        [9007199254740991, 4294967296, '5.0', 'node'],
+        [9007199254740990, 1, '10.0', 'node'],
+    ];
+    const wantBig = {
+        count: 1,
+        detail: '9007199254740990:10.0 self=9007199254740991,4294967296,4294967295,2147483648,2147483647,1073741824,1 skipped=2147483647:10.0,4294967296:12.5',
+    };
+    assert.equal(2 ** 53 - 1, 9007199254740991);
+    assert.deepEqual(busyOf(psText(big), 9007199254740991), wantBig);
+    assert.deepEqual(refBusy(big, 9007199254740991), wantBig, 'the reference disagrees with the literal');
+    const cpu = [[1, 0, '0.0', 'init'], [400, 1, '0', 'node'], [10, 1, '10', 'node'], [11, 1, '9,99', 'node'], [12, 1, '10,0', 'node'], [13, 1, '100', 'node'], [15, 1, '9', 'node']];
+    assert.deepEqual(busyOf(psText(cpu), 400), { count: 3, detail: '10:10,12:10.0,13:100 self=400,1 skipped=none' });
+    for (const bad of ['1e2', '-1.0', '.5', '5.', 'NaN', '']) {
+        const r = busyOf(psText(CHAIN) + psText([[900, 1, bad, 'node']]), 400);
+        assert.equal(r.count, null, 'pcpu ' + JSON.stringify(bad) + ': count');
+        assert.match(r.detail, /^ps output not understood/, 'pcpu ' + JSON.stringify(bad) + ': detail');
+    }
+});
+
 test('HFIX A4 the real ps: PS_ARGS is the H1 list and the second pid of self is process.ppid', { skip: PS_SKIP }, () => {
     assert.deepEqual(AB.PS_ARGS, ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pcpu=', '-o', 'comm=']);
     const busyOf = need(AB, 'busyOf', 'HeapAB');
@@ -394,6 +765,52 @@ test('HFIX A4 the real ps: PS_ARGS is the H1 list and the second pid of self is 
     assert.equal(Number(m[2]), process.ppid);
 });
 
+// The argv record of the fake ps (p13; review r2 NIT a, survivors M3 and M4): the script APPENDS one argv
+// element per line on every call, so `calls` calls with `args` read (args.join('\n') + '\n').repeat(calls),
+// byte for byte. Returns the list of problems (empty = ok).
+function argvRecordProblems(text, args, calls) {
+    if (typeof text !== 'string') return ['the record is not a string'];
+    const p = [];
+    if (!text.endsWith('\n')) p.push('the record does not end with a newline');
+    const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+    const want = args.length * calls;
+    if (lines.length !== want) p.push(lines.length + ' argv lines, want ' + want + ' (' + calls + ' calls of ' + args.length + ' arguments)');
+    for (let i = 0; i < Math.min(lines.length, want); i++) {
+        if (lines[i] === args[i % args.length]) continue;
+        p.push('line ' + (i + 1) + ' is ' + JSON.stringify(lines[i]) + ', want ' + JSON.stringify(args[i % args.length]));
+        break;
+    }
+    return p;
+}
+
+test('HFIX A4 control: the argv-record checker passes five whole calls only (pure, no tool): joined arguments, the old arguments four times, four calls, six calls all fail', () => {
+    const H1_ARGS = ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pcpu=', '-o', 'comm='];
+    const OLD_ARGS = ['-A', '-o', 'pid=', '-o', 'pcpu=', '-o', 'comm='];
+    const rec = (args, calls) => (args.join('\n') + '\n').repeat(calls);
+    const good = rec(H1_ARGS, 5);
+    assert.equal(good.split('\n').length - 1, 45, '5 calls of 9 arguments are 45 lines');
+    assert.deepEqual(argvRecordProblems(good, H1_ARGS, 5), [], 'the good record must pass');
+    const bad = [
+        ['M3: one argument per call, the list joined by spaces', (H1_ARGS.join(' ') + '\n').repeat(5)],
+        ['M4: the old three-column arguments four times, then the right ones', rec(OLD_ARGS, 4) + rec(H1_ARGS, 1)],
+        ['the old arguments on the LAST call only', rec(H1_ARGS, 4) + rec(OLD_ARGS, 1)],
+        ['four calls', rec(H1_ARGS, 4)],
+        ['six calls', rec(H1_ARGS, 6)],
+        ['one call (what a `>` record keeps)', rec(H1_ARGS, 1)],
+        ['no call', ''],
+        ['five calls without an argument', '\n'.repeat(5)],
+        ['the last newline missing', good.slice(0, -1)],
+        ['an empty argument more on the last call', good + '\n'],
+        ['two arguments swapped in the third call', rec(H1_ARGS, 2) + rec(['-A', '-o', 'ppid=', '-o', 'pid=', '-o', 'pcpu=', '-o', 'comm='], 1) + rec(H1_ARGS, 2)],
+        ['a trailing blank on one argument', good.replace('comm=\n', 'comm= \n')],
+        ['not a string', null],
+    ];
+    for (const [label, text] of bad) {
+        assert.notDeepEqual(argvRecordProblems(text, H1_ARGS, 5), [], label + ' must be flagged');
+        assert.notEqual(text, good, label);
+    }
+});
+
 // the E2E row: a fake `ps` first on PATH; ONE extra `check` spawn (test/HeapAB.test.mjs caches its own)
 test('HFIX A4 E2E: with a fake ps first on PATH, `HeapAB.mjs check` exits 0 and prints 5 BUSY lines with count=1 and the skipped ancestor', { skip: SPAWN_SKIP || PS_SKIP }, () => {
     const dir = scratch('hfix-fakeps-');
@@ -403,7 +820,8 @@ test('HFIX A4 E2E: with a fake ps first on PATH, `HeapAB.mjs check` exits 0 and 
     const script = [
         '#!/bin/sh',
         'echo "$PPID" > "' + join(dir, 'ppid.txt') + '"',
-        'printf "%s\\n" "$*" > "' + join(dir, 'args.txt') + '"',
+        // one argv element per line, appended: every call and every argument boundary is on record
+        'printf "%s\\n" "$@" >> "' + join(dir, 'args.txt') + '"',
         'echo "$PPID 77003 20.0 node"',
         'echo "77003 77002 0.0 sh"',
         'echo "77002 77001 10.9 node"',
@@ -422,7 +840,10 @@ test('HFIX A4 E2E: with a fake ps first on PATH, `HeapAB.mjs check` exits 0 and 
     assert.equal(r.status, 0, 'check exit ' + r.status + '\n' + tail(r));
     const pid = readFileSync(join(dir, 'ppid.txt'), 'utf8').trim();
     assert.match(pid, /^\d+$/, 'the fake ps never ran');
-    assert.equal(readFileSync(join(dir, 'args.txt'), 'utf8').trim(), AB.PS_ARGS.join(' '));
+    // the whole record, untrimmed: 5 calls (one per BUSY line), each with exactly the PS_ARGS elements
+    const record = readFileSync(join(dir, 'args.txt'), 'utf8');
+    assert.deepEqual(argvRecordProblems(record, AB.PS_ARGS, 5), [], 'the argv record of the fake ps');
+    assert.equal(record, (AB.PS_ARGS.join('\n') + '\n').repeat(5));
     const lines = String(r.stdout).split('\n').filter((l) => l.startsWith('BUSY '));
     assert.equal(lines.length, 5, 'BUSY lines:\n' + lines.join('\n'));
     const re = new RegExp('^BUSY at=\\S+ count=1 detail=77004:55\\.0 self=' + pid + ',77003,77002(,77001)? skipped=77002:10\\.9$');

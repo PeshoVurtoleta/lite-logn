@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `LogN.js`: the `QuadHeap` class comment now reads "unspecified and can differ from BinaryHeap's for
+  the same inputs"; the 1.6.0 comment read "unspecified, and DIFFERENT from". Comment bytes only: no
+  code and no typings change.
+
+### Testing
+
+- The A/B tool (`test/tools/HeapAB*.mjs`, REPORTED tier, in no npm script) now holds one empty
+  capacity-8 heap per kernel column for the life of each child process, and its BUSY probe skips
+  its own ancestor chain: a busy ancestor is printed (`skipped=`), not counted. Nothing was timed
+  for this change, and this changelog states no figure from the tool.
+- `test/HeapABFix.test.mjs`: 32 tests (18 at commit eaf51aa, plus 14 boundary rows added after it).
+- `npm test` now runs 1065 tests (1051 measured by the gate run of 2026-12-09, plus the 14 rows
+  added after it).
+
+### Docs
+
+- LEDGER #68 follow-up, new entries #69 and #70, and an amendment to `decisions/0023-quadheap.md`.
+
 ## [1.6.0] - 2026-12-08
 
 ### Added

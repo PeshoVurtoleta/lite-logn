@@ -315,6 +315,8 @@ Owed after 1.6.0 and NOT done (rulings Q-R2 and Q-R3): ONE later unit that fixes
 one live heap per class per process) and the BUSY probe (it counts its own launcher: it must exclude the
 parent chain, as the RI3-ARR probe already does), and re-pins the three tool shas.
 
+Done on 2026-12-09 in commit eaf51aa: see "Amendment 2026-12-09" at the end of this file.
+
 ## Verdicts and rulings (maintainer, 2026-12-08, verbatim)
 
 - R1 "Not fired: 10 of 10 FASTER" -- RI-2 on the push and chg cells (5 + 5) of the inlined lane.
@@ -361,3 +363,30 @@ anchored arm (20-33 per round on other functions, not traced further).
 - Every statement of speed in a doc is REPORTED: one host, one run, gates nothing, with the unproven list.
 - The family has a second exported heap class and the same twenty members; the cost is more code in the
   module, not a new member's worth of surface.
+
+## Amendment 2026-12-09 (after 1.6.0, commit eaf51aa)
+
+The harness unit owed above landed in eaf51aa. Rulings (maintainer, verbatim): Q-H1 "Ship as a 1.6.1
+patch"; Q-H2 "One new strict A/B later". Nothing was timed in that unit.
+
+- `test/tools/HeapABChild.mjs` (sha8 241b1f0c) exports `HOLD_N` (8), `bindBuilds(P, C, T, S, lane)` and
+  `heldOf()`. The child holds one EMPTY capacity-8 heap per kernel column for the life of the process
+  (6 in lanes inl and scav, 4 in noinl), made before the lane runs. A round's own heap is still dropped
+  before `gc()`; a held heap of the same class is not.
+- `test/tools/HeapAB.mjs` (sha8 58500eeb) exports `PS_ARGS` (it adds the ppid column) and the pure
+  `busyOf(psText, ownPid)`. The BUSY probe skips its own ancestor chain; its detail reads
+  `<pid:pcpu,..|none> self=<chain> skipped=<busy ancestors|none>`. A busy ancestor is printed in
+  `skipped=` and not counted (ruling Q-R3). Its UNPROVEN list gained one line: no family-wise guard
+  (the verdict rule is applied to each cell on its own; no number).
+- `test/tools/HeapABStat.mjs` (68addbab) and `test/HeapAB.test.mjs` (f35cc385) are unchanged.
+- "Re-pins the three tool shas" above: no tracked file pins a tool sha (the tool prints its shas in its
+  PROV lines), so nothing was re-pinned; the new shas are the two named above and the unchanged third.
+  18cd7899 / 68addbab / 63a0e5c5 in "The 1.6.0 A/B" and in the RI3-ARR paragraph are the record of the
+  spent 1.6.0 runs and stay.
+- The next strict A/B (Q-H2) is a NEW measurement, REPORTED tier, with its own pre-registration. It is
+  not comparable cell for cell with the logs above, and this amendment states no figure and does not
+  say that the re-tier transient is gone or smaller.
+- The spent non-inlined log reads `BUSY at=start count=1 detail=11941:10.9` (its line 35; the four later
+  probes read count=0). It records neither the tool's pid nor any ancestor pid, so it cannot show
+  whether pid 11941 was an ancestor. From eaf51aa on, `self=` and `skipped=` answer that.
+- Gates: `test/HeapABFix.test.mjs` (32 tests at this writing; 18 at eaf51aa).
