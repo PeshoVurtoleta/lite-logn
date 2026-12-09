@@ -17,7 +17,7 @@
  *             build, so every heap call site inside it stays monomorphic. The kernels are called
  *             through per-op tables indexed by column.
  *   round     every column once, in columnOrder(round, columns) order; per column a fresh heap
- *             (its _key / _id pre-touched), then the chain below, then gc().
+ *             (pre-touched), the chain below, then gc(); HELD keeps one more per column (bindBuilds).
  *   chain     n below the big threshold: `reps` timed (fill, drain) pairs, an untimed refill, one
  *             timed chg batch. n at or above it: one timed fill, one timed chg batch, one timed
  *             drain of at most the pop cap, then clear().
@@ -487,6 +487,50 @@ function classOf(mod, name, label) {
     return C;
 }
 
+// --- the hold: one heap per column, alive for the life of the process ---------------------------
+
+export const HOLD_N = 8;                   // capacity of every held heap
+
+// Filled once by bindBuilds, in column order, and never emptied: a round's own heap is dropped
+// before each gc() (runRound), a held heap of the same class is not.
+const HELD = [];
+
+/**
+ * Binds the six classes under test from the four builds' module namespaces -- BinaryHeap of P, C,
+ * T and S, QuadHeap of C and S, in every lane -- and then holds one empty min-kind heap of
+ * capacity HOLD_N per column of `lane`: 'inl' and 'scav' hold the six columns of INL_COLUMNS,
+ * 'noinl' its first four. One call per process, before the lane runs, so the held heaps exist
+ * before the lane's first arrayBuffers reading and before every GCProfiler window.
+ * Throws Error and leaves the process as it was (a refused second call keeps the first call's
+ * binding and hold) on an unknown lane, on a second call, on a build without a class asked of it,
+ * and when C and T give the same BinaryHeap.
+ */
+export function bindBuilds(P, C, T, S, lane) {
+    const known = lane === 'inl' || lane === 'noinl' || lane === SCAV_LANE;
+    if (!known) fail('bindBuilds: unknown lane ' + String(lane) + ' (inl | noinl | ' + SCAV_LANE + ')');
+    const cols = columnsOf(lane === SCAV_LANE ? 'inl' : lane).length;
+    if (cols > MK.length) fail('bindBuilds: lane ' + lane + ' has ' + cols + ' columns, the kernel tables ' + MK.length);
+    if (BH_P !== null) fail('bindBuilds: the builds are already bound (one call per process)');
+    const bhP = classOf(P, 'BinaryHeap', 'P'), bhC = classOf(C, 'BinaryHeap', 'C');
+    const bhT = classOf(T, 'BinaryHeap', 'T'), bhS = classOf(S, 'BinaryHeap', 'S');
+    const qhC = classOf(C, 'QuadHeap', 'C'), qhS = classOf(S, 'QuadHeap', 'S');
+    if (bhC === bhT) fail('builds C and T are the same module: the twin needs its own copy');
+    BH_P = bhP; BH_C = bhC; BH_T = bhT; BH_S = bhS; QH_C = qhC; QH_S = qhS;
+    try {
+        for (let i = 0; i < cols; i++) HELD.push(MK[i](HOLD_N));
+    } catch (err) {
+        // a constructor that throws leaves the process as it was: unbound, holding nothing
+        HELD.length = 0;
+        BH_P = null; BH_C = null; BH_T = null; BH_S = null; QH_C = null; QH_S = null;
+        throw err;
+    }
+}
+
+/** The held heaps, in column order: a new array on every call (empty before bindBuilds). */
+export function heldOf() {
+    return HELD.slice();
+}
+
 async function main() {
     const argv = process.argv.slice(2);
     const why = childRefusal(argv, process.version, process.execArgv, process.env);
@@ -504,13 +548,7 @@ async function main() {
         const mode = argv[0], lane = argv[1], proc = Number(argv[2]);
         const P = await import(pathToFileURL(argv[3]).href), C = await import(pathToFileURL(argv[4]).href);
         const T = await import(pathToFileURL(argv[5]).href), S = await import(pathToFileURL(argv[6]).href);
-        BH_P = classOf(P, 'BinaryHeap', 'P');
-        BH_C = classOf(C, 'BinaryHeap', 'C');
-        BH_T = classOf(T, 'BinaryHeap', 'T');
-        BH_S = classOf(S, 'BinaryHeap', 'S');
-        QH_C = classOf(C, 'QuadHeap', 'C');
-        QH_S = classOf(S, 'QuadHeap', 'S');
-        if (BH_C === BH_T) fail('builds C and T are the same module: the twin needs its own copy');
+        bindBuilds(P, C, T, S, lane);
         if (lane === SCAV_LANE) runScav();
         else await runLane(mode, lane, proc);
     } catch (err) {

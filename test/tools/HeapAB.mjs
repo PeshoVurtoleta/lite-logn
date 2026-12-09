@@ -36,6 +36,15 @@
  *   2  refused or crashed (also: an absent commit, no git, a sha256 mismatch, a failed child)
  * A RETAIN line that is not ok is a crash in mode check; in a timed mode it is printed only.
  * The orchestrator, not this tool, labels a cell QUIET or PRELIMINARY from the LOAD / BUSY lines.
+ *
+ * A BUSY line (at the start, after every child, at the end) is one `ps` (PS_ARGS) read by busyOf:
+ * `count` = the OTHER node processes at or above BUSY_PCPU %CPU, `detail` = their `pid:pcpu` list
+ * (or `none`), then `self=` and `skipped=`. "Other" leaves out this process and its ancestors:
+ * the ppid chain of the same `ps` output, followed from this pid (a wrapper node that launched the
+ * run through a shell is a grandparent). `self=` prints that chain; `skipped=` the busy nodes in
+ * it, which are not counted. The chain ends at pid <= 1, at a pid `ps` printed no row for and at
+ * a repeated pid, and every process outside it is counted: a chain that cannot be followed hides
+ * nothing. `count=unknown` = `ps` failed, a row was not understood, or this pid has no row.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -58,7 +67,7 @@ const TOOL_FILES = ['HeapAB.mjs', 'HeapABStat.mjs', 'HeapABChild.mjs'];
 const GIT_TIMEOUT_MS = 60000;
 const PS_TIMEOUT_MS = 10000;
 const CHILD_TIMEOUT_MS = { inl: 45 * 60000, noinl: 45 * 60000, check: 5 * 60000, pilot: 45 * 60000 };
-const BUSY_PCPU = 10;                      // another node at or above this %CPU is listed in a BUSY line
+const BUSY_PCPU = 10;                      // a node at or above this %CPU is listed in a BUSY line (busyOf)
 const CLASSES = ['BinaryHeap', 'QuadHeap'];
 const METHODS = ['push', 'pop', 'changeKey'];
 
@@ -354,32 +363,69 @@ const UNPROVEN = [
     'remove, hold, churn and cold-cache workloads',
     'a process that loads one class only (both classes are live in every child)',
     'why a QuadHeap changeKey with a second extra walk boxes its key (presumed: the inlining budget; not traced)',
+    'a family-wise guard (the verdict rule is applied to each cell on its own; nothing here bounds the false rate over the cells of a run)',
 ];
+
+/** The `ps` arguments of the BUSY probe: one row per process, `<pid> <ppid> <pcpu> <comm...>`. */
+export const PS_ARGS = Object.freeze(['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pcpu=', '-o', 'comm=']);
+
+/**
+ * What one BUSY line says, from the text `ps` printed for PS_ARGS and this process's pid. Pure.
+ * Returns { count, detail }:
+ *   count   the node processes (comm `node` or ending `/node`) at or above BUSY_PCPU %CPU that are
+ *           neither `ownPid` nor one of its ancestors; null when the text cannot answer.
+ *   detail  `<list|none> self=<own,parent,...> skipped=<list|none>`, a list being `pid:pcpu` joined
+ *           by `,` in row order (pcpu printed with `.`). `self` is the ancestor chain; `skipped`
+ *           the busy nodes in it (ownPid left out), which are not counted. When count is null:
+ *           the reason (`ps output not understood (..)`, `own pid <n> not in ps output`).
+ * The chain follows the ppid column from ownPid. A pid <= 1 is listed and ends it; a pid without
+ * a row and a pid already listed end it unlisted. Every row outside the chain is judged, so a
+ * chain that breaks early can only add to the count.
+ */
+export function busyOf(psText, ownPid) {
+    const lines = String(psText).split('\n');
+    const pids = [], pcpus = [], busy = [];
+    const parentOf = new Map();
+    let bad = 0;
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === '') continue;
+        const m = /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+(?:[.,][0-9]+)?)\s+(.*)$/.exec(lines[i]);
+        if (m === null) { bad++; continue; }
+        const pid = Number(m[1]), cpu = m[3].replace(',', '.'), name = m[4].trim();
+        pids.push(pid);
+        pcpus.push(cpu);
+        busy.push((name === 'node' || name.slice(-5) === '/node') && !(Number(cpu) < BUSY_PCPU));
+        if (!parentOf.has(pid)) parentOf.set(pid, Number(m[2]));
+    }
+    if (bad > 0 || pids.length === 0) return { count: null, detail: 'ps output not understood (' + bad + ' bad lines, ' + pids.length + ' read)' };
+    if (!parentOf.has(ownPid)) return { count: null, detail: 'own pid ' + flat(ownPid) + ' not in ps output' };
+    const self = [ownPid], inSelf = new Set(self);
+    for (let p = parentOf.get(ownPid); !inSelf.has(p); p = parentOf.get(p)) {
+        if (p > 1 && !parentOf.has(p)) break;
+        self.push(p);
+        inSelf.add(p);
+        if (p <= 1) break;
+    }
+    let count = 0, list = '', skipped = '';
+    for (let i = 0; i < pids.length; i++) {
+        if (!busy[i] || pids[i] === ownPid) continue;
+        const item = pids[i] + ':' + pcpus[i];
+        if (inSelf.has(pids[i])) skipped += (skipped === '' ? '' : ',') + item;
+        else { count++; list += (list === '' ? '' : ',') + item; }
+    }
+    return { count, detail: (list === '' ? 'none' : list) + ' self=' + self.join(',') + ' skipped=' + (skipped === '' ? 'none' : skipped) };
+}
 
 function busyProbe(at) {
     let count = null, detail = 'ps failed';
     try {
-        const r = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pcpu=', '-o', 'comm='], { encoding: 'utf8', timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' });
+        const r = spawnSync('ps', PS_ARGS, { encoding: 'utf8', timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' });
         if (r.error) detail = 'ps failed: ' + flat(r.error.message);
         else if (r.status !== 0) detail = 'ps exited ' + String(r.status);
         else {
-            const lines = r.stdout.split('\n');
-            let seen = 0, bad = 0, list = '';
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].trim() === '') continue;
-                const m = /^\s*([0-9]+)\s+([0-9]+(?:[.,][0-9]+)?)\s+(.*)$/.exec(lines[i]);
-                if (m === null) { bad++; continue; }
-                seen++;
-                const name = m[3].trim(), cpu = Number(m[2].replace(',', '.'));
-                if ((name === 'node' || name.slice(-5) === '/node') && Number(m[1]) !== process.pid && cpu >= BUSY_PCPU) {
-                    list += (list === '' ? '' : ',') + m[1] + ':' + m[2].replace(',', '.');
-                }
-            }
-            if (bad > 0 || seen === 0) detail = 'ps output not understood (' + bad + ' bad lines, ' + seen + ' read)';
-            else {
-                count = list === '' ? 0 : list.split(',').length;
-                detail = list === '' ? 'none' : list;
-            }
+            const b = busyOf(r.stdout, process.pid);
+            count = b.count;
+            detail = b.detail;
         }
     } catch (err) {
         detail = 'ps failed: ' + flat(err && err.message);

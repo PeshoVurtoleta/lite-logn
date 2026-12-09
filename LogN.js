@@ -9778,7 +9778,7 @@ export class EulerTourTree {
  * Bound: O(log n) worst case with log_4 n levels (half of BinaryHeap's); pop up to 4 compares
  * per level (same total), push / changeKey-up 1 per level (half).
  *
- * Order caveat: forEach / iterator order is heap-array order, unspecified, and DIFFERENT from
+ * Order caveat: forEach / iterator order is heap-array order, unspecified and can differ from
  * BinaryHeap's for the same inputs. The pop KEY sequence is equal; ids differ only among equal
  * keys (ties are not broken by id).
  */
