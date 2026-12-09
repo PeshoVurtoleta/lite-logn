@@ -782,6 +782,9 @@ hash's one level.
 | 1e6 | 77.4 | 107.2 | 259.4 | 1075.7 | 262.5 | 181.5 | 193.9 |
 | 4e6 | 116.3 | 242.1 | 376.6 | 2191.7 | 348.6 | 225.6 | 361.0 (noise?) |
 
+2026-12-10: the Eytzinger (proto) column is NOT reproduced on the tuned code: at 4e6 / 1e7
+an Eytzinger `get` is 1.217x / 1.325x SLOWER than `SortedArray.get` (PRELIMINARY; section 17).
+
 - **Pointer trees collapse at scale.** Treap is 40x slower at 4e6 than at
   1e3. Node key / left / right live in separate columns at scattered slots,
   so the reads cannot overlap.
@@ -1051,7 +1054,7 @@ PENDING. Nothing here enters README, llms.txt or CHANGELOG.
 - **In cache it reverses, and that was not the question.** Eytzinger is 2.9-3.0x faster than
   `SortedArray.get` at 4096..65536 on fresh keys, but a branchless search over the plain sorted
   column already gets 0.41-0.53x: most of the gain is branchlessness, not layout. Reported, not
-  adopted (PROPOSAL Q-E1 b, Q-E14).
+  adopted (PROPOSAL Q-E14, ruled a 2026-12-10).
 - **The witness shape likely trains the branch predictor.** On the 1024-cycled-target pattern the
   gated witness uses, `SortedArray.get` is 10.9 ns at n = 4096 against 62.5 ns on fresh keys (ratio
   of medians across separate processes), while the branchless kernels barely move (Eytzinger 16.8
@@ -1067,4 +1070,5 @@ in-order walks) took 2.5 / 9.3 / 55.7 ms at n = 1e5 / 1e6 / 1e7 against SortedAr
 QUIET at that call).
 
 Verdict proposed: decline C2 as registered (PROPOSAL Q-E1 a); the in-cache branchless finding is
-a separate, not-yet-registered question. Ruling pending.
+a separate, not-yet-registered question. Ruled 2026-12-10 (PROPOSAL section 0): Q-E1 a, C2
+DECLINED (LEDGER #72); Q-E14 a, a ROADMAP section 11 lead.

@@ -1692,7 +1692,7 @@ DM4 -> new-member scenes, if wanted -> DM6 / DM7. The same cost rules as 8.5 app
 **Sequencing (maintainer, 2026-10-18):** the lite-signal 1.6.0 release has the
 highest priority. Nothing in this section starts before it ships. Suite-wide
 order: `../Research/SUMMARY.md` section 1 (C6 in wave 0, C4 in wave 1, then
-C3 -> C2 -> C1 in wave 4).
+C3 -> C2 -> C1 in wave 4; C2 was declined 2026-12-10, see Order below).
 
 Evidence: RESEARCH.md section 14. Sources: `../Research/CACHE_RESEARCH.md`
 and `../Research/BITWISE_RESEARCH.md` section 1. Every speed number there is
@@ -1704,7 +1704,7 @@ projections for lite-logn's tuned code, not measurements of it.
 | id | item | needs | size |
 | --- | --- | --- | --- |
 | C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (B = 8-16, linked leaves, private node pool). Reverses the RESEARCH section 4 B-tree exclusion for the in-memory case only; LSM stays out | **maintainer decision** (reverse the boundary) + ADR | large |
-| C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | ADR (loses O(1) `keyAt` / `select`) | small-medium |
+| C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | none -- DECLINED 2026-12-10 (research burst logn-eytz; LEDGER #72; RESEARCH 17). `keyAt` / `select` would have stayed O(1) (RESEARCH 17.1) | small-medium |
 | C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED for 1.6.0, unreleased (ADR 0023; LEDGER #66 - #68) | small |
 | C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, unreleased (REPORTED; README "Beyond the gated window") | small |
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
@@ -1716,8 +1716,9 @@ projections for lite-logn's tuned code, not measurements of it.
 2. **C3:** decided and LANDED for 1.6.0 (unreleased): measured on the tuned code (LEDGER #66),
    shipped as the class `QuadHeap`, not as an option of `BinaryHeap`; the 1.6.0 A/B is
    REPORTED in ADR 0023.
-3. **C2:** a static member under the existing static-member honesty
-   contract.
+3. **C2:** DECLINED 2026-12-10 (ruling Q-E1 a; LEDGER #72; RESEARCH 17): the Eytzinger
+   layout loses to `SortedArray.get` at 4e6 / 1e7 on this host (PRELIMINARY). Not a step any
+   more; see "Declined" and the Q-E14 lead below.
 4. **C1:** only after the boundary decision.
 5. **C5** at any time (docs only).
 
@@ -1751,6 +1752,25 @@ projections for lite-logn's tuned code, not measurements of it.
   90% absent keys).
 - 8-ary and wider heaps.
 - An "epoch" SparseTable: static RMQ, so nothing to invalidate.
+- Eytzinger layout for `SortedArray` reads (C2, declined 2026-12-10, LEDGER #72): SLOWER
+  than `SortedArray.get` at 4e6 / 1e7 on one M4 Pro, 1.217x / 1.325x (PRELIMINARY; RESEARCH
+  17). Reopen only with new evidence, e.g. a real prefetch.
+
+### Lead -- in-cache branchless `SortedArray` read path (ruling Q-E14 a, 2026-12-10; a LEAD, not scheduled)
+
+From the C2 burst (RESEARCH 17.2; PRELIMINARY, one Apple M4 Pro, node v26.8.2, fresh random
+keys): a branchless lower bound over the plain sorted column reads 0.41-0.53x of
+`SortedArray.get` at n = 4096..65536, but 1.34x / 1.40x SLOWER at 4e6 / 1e7. Not registered:
+the C2 burst asked about the layout at n >= 1e6, not this.
+
+- Scope: the read ops only (`get` / `has` / `rank`). `set` / `delete` keep the branchy `_lb`:
+  its result feeds `copyWithin`, where branchless loses 1.09-1.22x (LiteBisect ROADMAP
+  section 3, evidence row 18).
+- Needs its own research pass with its own pre-registered INTAKE before any planner pass; it
+  must answer the large-n loss (a size switch or a cap) and the witness shape's 1024 cycled
+  targets, on which `SortedArray.get` is faster than the branchless kernels (RESEARCH 17.2;
+  `.handoff/research/2026-12-09-eytzinger/out/main/SUMMARY.md` r1-cycle; a reading, no
+  branch-miss counter).
 
 ## LiteBisect adoption lead (note added 2026-11-12 from the LiteBisect orchestrator; a LEAD, not a plan)
 

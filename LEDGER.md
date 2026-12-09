@@ -8,10 +8,11 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B) were added after the first pass.
-A new entry takes the next free number (#72 on) and is placed at the end of its section; existing
+#71 (end of B), #72 and #73 (end of C) were added after the first pass.
+A new entry takes the next free number (#74 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
-RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake); ROADMAP =
+RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
+17 = the C2 Eytzinger research burst); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
 maintainer's main checkout only. Commit ids are from `git log --oneline` on master: 1.4.0 = c25188b,
 1.4.1 = b45ac49 / 7e78d09, 1.5.0 = b790137, 1.5.1 = 321de8b, harness fix = cd75c7f, smi-lcg = a4a0d33.
@@ -619,6 +620,65 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: .handoff/evidence/hfix/review-r1/verdict.txt (ABPROBE, item 9, blocker 1) and
     review-r2/verdict.txt (items 1-2); test/HeapABFix.test.mjs (A1, A2, A3).*
 
+72. **An Eytzinger layout loses to the branchy sorted search once the levels leave cache (on this
+    host).**
+    C2 research burst logn-eytz, 2026-12-09 / 10 (RESEARCH section 17; no source edit). The
+    pre-registered kill rule (kill unless Eytzinger `get` / `SortedArray.get` <= 0.85 at n >= 1e6 in
+    all 3 processes) fired: the Eytzinger kernel is SLOWER, 1.217 [1.119, 1.256] at 4e6 and 1.325
+    [1.310, 1.337] at 1e7 (260.8 / 372.3 ns against 216.3 / 279.8 ns; fresh random keys, 3
+    processes x 15 interleaved rounds x 400,000 ops, paired per-round ratios, median of the 3
+    process medians [min, max]). The 1e6 cell is VOID by its A/A twin (0.931 in one process). A
+    branchy copy of `_lb` also beats Eytzinger there (228.1 / 303.1 ns), and a branchless binary
+    search over the same sorted column loses the same way (1.338 / 1.401 against
+    `SortedArray.get`).
+    Reading (no hardware counters): the branchy loop speculates past each compare and so issues the
+    next level's load early, an implicit prefetch; a branchless descent is one serial load chain
+    once its levels leave cache. JS has no prefetch: touching e[16k] each level read 0.798 of plain
+    Eytzinger at 1e7 only, cost 45-65% in cache, and never reached `SortedArray.get` (across
+    separate runs).
+    RESEARCH 14.1's REPORTED Eytzinger column (1.45x / 1.55x over binary search at 1e6 / 4e6, from
+    unoptimised prototypes on a 260 MB-L3 Xeon) is NOT reproduced on the tuned code: the #66 class
+    (a prototype projection is not a measurement of the tuned code).
+    In cache it reverses, and that was not the registered question: Eytzinger reads 0.331-0.348 of
+    `SortedArray.get` (2.9-3.0x faster) at n = 4096..65536, but a branchless search over the plain
+    sorted column already reads 0.411-0.531, so most of that gain is branchlessness, not layout.
+    Reported, not adopted: routed to the ROADMAP section 11 lead of ruling Q-E14.
+    Lesson: in JS on this host the competitor past cache is the branchy search (by the reading above,
+    its speculation), not a naive binary search; a layout win from prototypes or from in-cache
+    sizes does not carry past cache. Reopen only with a new mechanism (e.g. a real prefetch).
+    Rulings (maintainer, 2026-12-10, verbatim "Q-ids for you - all rec options acceppted"): Q-E1 (a)
+    C2 DECLINED as registered; Q-E2..Q-E13 (a), dormant unless C2 is reopened; Q-E14 (a) a separate
+    ROADMAP lead with its own research pass, set / delete keep the branchy `_lb`.
+    Limits (law 8): PRELIMINARY. One Apple M4 Pro (darwin arm64), node v26.8.2, one `quiet-lock
+    run` (not strict), load1 4.2 - 5.7 against baseline 1.34 over the timed batch. The `--strict`
+    re-run of R1 got three BUSY exits (75), then was refused NOISY (76): no strict verdict, PENDING,
+    not re-run for a 0. No branch-miss or cache-miss counter. The timed batch's scavenge fields read
+    0 by construction (#73). None of these numbers enters README, llms.txt or CHANGELOG.
+    *Source: RESEARCH section 17; .handoff/research/2026-12-09-eytzinger/ (INTAKE.md; PROGRESS.md
+    R1, R2; out/main/SUMMARY.md r1-fresh and r2-fresh; out/final.log; out/r1-strict.log);
+    .handoff/PROPOSAL-eytzinger.md sections 0 and 6.*
+
+73. **A gc PerformanceObserver counter read inside a synchronous loop counts nothing.**
+    C2 research burst logn-eytz, 2026-12-09 (found in review round 1). The A/B harness
+    (`r-ab.mjs`) counted minor gc entries in a `PerformanceObserver` callback and read the count
+    right before and after each synchronous timed batch. gc entries reach the observer
+    asynchronously, so the callback could not run inside the batch, and every scavenge field of the
+    main batch read 0 by construction: no measurement (its SUMMARY.md now says so). A first repair
+    that interleaved the columns (`out/bop/`) failed the other way: late entries were credited to
+    the column after the allocating control. Superseded.
+    Fix (the lane in `out/bop2/`, 2026-12-09T22:59Z, load1 3.96 - 4.19, PRELIMINARY): each column
+    runs ALONE for 2,000,000 ops at n = 65536 and 1e6, `gc()` plus an awaited flush before, an
+    awaited flush after, minor gc entries only, and a must-fail ALLOC control (one
+    `Float64Array(16)` per op) that read 200-408. The get / rank / keyAt kernels read 0-9; both
+    16-key scan kernels allocated (EZscan 242 / 293, SAscan 3 / 304), so the burst's scan timing is
+    VOID.
+    Lesson: a counter fed by an asynchronous observer is read after an awaited flush, one column at
+    a time, and its lane carries a must-fail control; a 0 from a counter whose control never fired
+    is no reading (law 8). Limit: the fixed lane still cannot resolve one 16 B box per op, so 0-9
+    is "small, not shown to be zero".
+    *Source: .handoff/research/2026-12-09-eytzinger/ (r-ab.mjs; PROGRESS.md "Review fix round";
+    out/main/SUMMARY.md NOTE; out/bop2/r1.jsonl, out/bop2/r3.jsonl); RESEARCH section 17 (intro).*
+
 ---
 
 ## D. Test-gate lessons
@@ -823,6 +883,10 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: ROADMAP section 11; RESEARCH sections 4, 14.*
 
     2026-12-06: C6 applied and C5 landed (1.5.3 cycle); lite-signal 1.6.0 shipped.
+
+    2026-12-10: C2 DECLINED as registered (#72; ruling Q-E1 a), so the order above now reads
+    C6 -> C4 -> C3 -> C1. The in-cache branchless `SortedArray` read path (ruling Q-E14 a) is a
+    separate ROADMAP section 11 lead, not a step of this order.
 
 59. **Known stale text and disclosed limits.**
     decisions/0022 (D-ETT3) still says the `_arcHash` mask is applied as `(h & _arcMask) >>> 0`;
