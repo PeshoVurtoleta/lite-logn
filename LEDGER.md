@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C) were added after the first pass.
-A new entry takes the next free number (#74 on) and is placed at the end of its section; existing
+#71 (end of B), #72 and #73 (end of C), #74 (end of B) were added after the first pass.
+A new entry takes the next free number (#75 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -375,6 +375,41 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     skips (a node other than the pinned v26.8.2, no git or pinned commits, win32).
     *Source: .handoff/evidence/f1/ (coder/, review-r1/, fix-r1/, review-r2/);
     test/HeapABFix.test.mjs; .handoff/archive/1.6.1/NEXT-p13-final.md (FINDING 1).*
+
+74. **MinMaxHeap `hole << 1` wraps at live n >= 2^30 + 1 (the #67 class): a lost entry and a
+    phantom (NaN, 0).**
+    Found by the 2026-12-10 neon evaluation (TRIAGE row D2, re-derived by a burst probe; the drop's
+    own mechanism and line were wrong). In 1.6.1 (`LogN.js` sha8 d2b9dc70 at 1a0f270)
+    `_siftDownMinAt` formed the child as `(hole << 1) + 1`; the shift reads negative from
+    hole = 2^30. At a live n >= 2^30 + 1 (`popMin` from 2^30 + 2, or `build` of 2^30 + 1
+    entries; the cap `MMH_MAX_CAPACITY` is 2^31 - 1) the wrapped child passed the `c1 >= n` stop,
+    one entry was lost per affected sift-down (a `build` runs one per internal slot, so it can lose
+    many) and a live slot held key NaN, id 0, while `size()` reported the expected count:
+    fail-open. The max sift's `hole << 1` cannot wrap (a max-level hole has odd depth <= 29), and
+    the grandchild sites of both wrap only into reads of undefined, but the `MMH_MAX_CAPACITY`
+    comment claimed every derived index stayed a positive int32 (law 9). Ruling (maintainer,
+    verbatim): Q-N-D2 "Int32-safe bounds (Recommended)". Fixed in the U-0 unit, 2026-12-10
+    (`LogN.js` sha8 24c46b73): both sift-downs loop while `hole < (n >> 1)` (<=> 2h+1 < n),
+    scan grandchildren only when `hole <= ((n - 4) >> 2)` (<=> 4h+3 < n; -1 for n < 4), and form
+    the child as `hole + hole + 1`. Every index read stays in [0, n); the scan end 4h+6 is a bound
+    only (<= n + 2, and <= 2^31 - 2 at the cap). For n <= 2^30 the reads, writes and order are
+    byte-identical: a seeded parity probe against the frozen 1.6.1 build gave 0 differences over
+    64 seeds x 4000 ops (256,000), and its control (the min stop `>=` changed to `>`) gave
+    249,988 (on 488b2106, a comment-only diff to 24c46b73; node v26.8.2).
+    Gates (DETERMINISTIC, `test/MinMaxHeapBoundary.test.mjs`, 47 tests): the #67 Proxy-over-Map fake
+    receiver at live n = 2^30 + 1 .. 2^31 - 1 for `popMin`, `popMax` and both build-shape sift-downs
+    (any touch outside [0, n) throws); a reference sift with the 1.6.1 shift forms that must touch a
+    negative index; a text gate that bans `<< 1` from the comment-stripped class code and must fail
+    on four synthetic and three real-slice mutations; small-n parity against an exact reference.
+    Revert check: the 1.6.1 `LogN.js` reads 27 pass / 20 fail under the new file (18 boundary rows +
+    2 text rows). Review r1 rejected one comment sentence (the scan end can reach n + 2, not n); r2
+    approved.
+    Lesson: an index form that is safe at the depth you checked is not safe at the cap; prove each
+    derived index against the cap, not against the sizes a test can allocate.
+    Limits (law 8): the fix is shown on a fake receiver, not on a 2^30-slot heap (about 12 GiB);
+    speed was not measured (STATISTICAL; each sift-down's bytecode grew 290 -> 312 B, REPORTED).
+    *Source: .handoff/evidence/u0/ (b1, review-r1/, fix-r1, review-r2/, final/);
+    .handoff/TRIAGE-neon.md row D2; .handoff/PLAN-u0.md; test/MinMaxHeapBoundary.test.mjs.*
 
 ---
 

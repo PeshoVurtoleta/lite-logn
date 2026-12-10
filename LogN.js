@@ -2977,10 +2977,18 @@ export class Scapegoat {
 /**
  * Max MinMaxHeap capacity: slot indices 0..cap-1 index the two parallel, pointer-free
  * typed-array columns (`_key` Float64Array, `_id` Uint32Array). Children of slot i are
- * `2i+1` / `2i+2` and grandchildren `4i+3 .. 4i+6`, so the deepest index arithmetic a
- * hot op performs is `4*i + 6`; capping capacity at 2^31-1 keeps every derived index a
- * positive int32. The index arithmetic, not the byte count, is the hard ceiling -- the
- * same "the arithmetic caps it" reasoning as BinaryHeap's BH_MAX_CAPACITY.
+ * `2i+1` / `2i+2` and grandchildren `4i+3 .. 4i+6`, and at this cap their raw forms leave
+ * int32: `i << 1` wraps negative from i = 2^30, and `4i+6` passes 2^31-1 from i = 2^29-1.
+ * So both sift-downs touch a child / grandchild slot only after a bound proves it below n:
+ * the child step runs while `hole < (n >> 1)` (<=> 2*hole+1 < n), the grandchild scan
+ * runs only when `hole <= ((n - 4) >> 2)` (<=> 4*hole+3 < n; the bound is -1 for n < 4),
+ * and the child is the add `hole + hole + 1`, never a shift. Under those guards every
+ * derived index lies in [0, n], and the scan end 4*hole+6 (a bound, never read) in
+ * [0, n+2], at most 2^31-2; every other site (parent `(i-1) >> 1`, grandparent
+ * `(i-3) >> 2`, depth `clz32(i+1)`, the `i < n` scans) takes an operand <= n. The cap is
+ * 2^31-1 because n itself must be a non-negative int32 for that to hold: the index
+ * arithmetic, not the byte count, is the hard ceiling, as for BinaryHeap's BH_MAX_CAPACITY.
+ * LEDGER #67 style; gate: test/MinMaxHeapBoundary.test.mjs.
  */
 const MMH_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
 
@@ -3281,15 +3289,18 @@ export class MinMaxHeap {
     _siftDownMinAt(hole, src) {
         const K = this._key, I = this._id, n = this._n;
         let key = K[src], id = I[src];            // read INSIDE -- no double at the call boundary
-        for (;;) {
-            const c1 = (hole << 1) + 1;
-            if (c1 >= n) break;
+        // int32-safe: hole < half <=> 2h+1 < n; hole <= gLim <=> 4h+3 < n (see MMH_MAX_CAPACITY)
+        const half = n >> 1, gLim = (n - 4) >> 2;
+        while (hole < half) {
+            const c1 = hole + hole + 1;
             const c2 = c1 + 1;
             let m = c1, mGrand = false;
             if (c2 < n && K[c2] < K[m]) m = c2;
-            const gEnd = (c2 << 1) + 2;
-            for (let g = (c1 << 1) + 1; g < n && g <= gEnd; g++) {
-                if (K[g] < K[m]) { m = g; mGrand = true; }
+            if (hole <= gLim) {
+                const gEnd = c2 + c2 + 2;
+                for (let g = c1 + c1 + 1; g < n && g <= gEnd; g++) {
+                    if (K[g] < K[m]) { m = g; mGrand = true; }
+                }
             }
             if (K[m] >= key) break;
             if (!mGrand) {
@@ -3320,15 +3331,18 @@ export class MinMaxHeap {
     _siftDownMaxAt(hole, src) {
         const K = this._key, I = this._id, n = this._n;
         let key = K[src], id = I[src];            // read INSIDE -- no double at the call boundary
-        for (;;) {
-            const c1 = (hole << 1) + 1;
-            if (c1 >= n) break;
+        // int32-safe bounds: as _siftDownMinAt
+        const half = n >> 1, gLim = (n - 4) >> 2;
+        while (hole < half) {
+            const c1 = hole + hole + 1;
             const c2 = c1 + 1;
             let m = c1, mGrand = false;
             if (c2 < n && K[c2] > K[m]) m = c2;
-            const gEnd = (c2 << 1) + 2;
-            for (let g = (c1 << 1) + 1; g < n && g <= gEnd; g++) {
-                if (K[g] > K[m]) { m = g; mGrand = true; }
+            if (hole <= gLim) {
+                const gEnd = c2 + c2 + 2;
+                for (let g = c1 + c1 + 1; g < n && g <= gEnd; g++) {
+                    if (K[g] > K[m]) { m = g; mGrand = true; }
+                }
             }
             if (K[m] <= key) break;
             if (!mGrand) {

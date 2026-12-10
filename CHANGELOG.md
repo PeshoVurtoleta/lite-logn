@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `MinMaxHeap`: both sift-downs computed the child index as `(hole << 1) + 1`; the shift wraps
+  int32 for hole >= 2^30. A `popMin` on a heap of 2^30 + 2 or more entries, or a `build` of
+  2^30 + 1 or more (legal: the capacity cap is 2^31 - 1), could lose an entry and leave a phantom
+  (key NaN, id 0) in a live slot, one per affected sift-down (a `build` runs one sift-down per
+  internal slot, so it can lose many), while `size()` still reported the expected count. Both
+  sift-downs now step to a child only while `hole < (n >> 1)`, scan grandchildren only when
+  `hole <= ((n - 4) >> 2)`, and form the child as `hole + hole + 1`. For n <= 2^30 the reads,
+  writes and their order are unchanged (parity vs 1.6.1: 0 differences over 256,000 seeded
+  operations). The `MMH_MAX_CAPACITY` comment, which claimed every derived index stayed a
+  positive int32, now states the bounds.
+
 ### Testing
 
 - The A/B tool's BUSY probe (`test/tools/HeapAB.mjs` `busyOf`, REPORTED tier, in no npm script)
@@ -16,10 +29,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   node outside the ancestor chain counts once per row). Nothing was timed for this change.
 - `test/HeapABFix.test.mjs`: 34 tests (32 in 1.6.1; the duplicate-pid row now gates the
   fail-closed rule, plus one same-ppid row and one end-to-end row for the `count=unknown` path).
+- New `test/MinMaxHeapBoundary.test.mjs` (47 tests): it runs the real sift-downs on a sparse fake
+  heap with live sizes from 2^30 + 1 to 2^31 - 1 (`popMin`, `popMax` and both build-shape
+  sift-downs), a text gate that bans `<< 1` from the `MinMaxHeap` class code, and small-n parity
+  against an exact reference. On 1.6.1's `LogN.js` 20 of the 47 fail.
 
 ### Docs
 
 - LEDGER new entry #71 (the duplicate-pid rule of the BUSY probe).
+- LEDGER new entry #74 (the `MinMaxHeap` child-index wrap).
 
 ## [1.6.1] - 2026-12-09
 
