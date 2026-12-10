@@ -3432,8 +3432,10 @@ const SP_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
  * an in-flight `rangeIter` fails closed even on a read. `set` inserts (or updates the value
  * in place if the key exists, after splaying it up); `delete` splays the target to the root
  * then JOINS its two subtrees (splay the MAX of the left subtree up, hang the right subtree
- * off it). `successor` / `predecessor` splay the closest node to `key` to the root (the
- * amortization applies to ordered probes too) and are STRICT. `rangeIter` / `forEach` /
+ * off it). `successor` / `predecessor` SPLAY the closest node to `key` to the root; if the
+ * answer lies below the root, they then SPLAY the RETURNED key to the root too. A returned key
+ * ends at the root; when none exists the closest node stays there (the amortization applies
+ * to ordered probes too). Both are STRICT. `rangeIter` / `forEach` /
  * `[Symbol.iterator]` are NON-splaying in-order walks (they re-descend by key each step, so
  * NO scratch stack is allocated) that leave `_root` and `_version` byte-identical -- and
  * `rangeIter` is VERSION-STAMPED, so any structural OR read (get / has) mutation mid-
@@ -3575,9 +3577,11 @@ export class SplayTree {
 
     /**
      * The smallest key STRICTLY greater than `key`, or `undefined` if none. AMORTIZED
-     * O(log n): it SPLAYS the closest node to `key` to the root (the amortization applies to
-     * ordered probes too) and BUMPS `_version`. `key` itself need not be present. Fails
-     * closed on a non-finite key (typeof-guarded first).
+     * O(log n): it SPLAYS the closest node to `key` to the root; if the answer lies below the
+     * root, it then SPLAYS the RETURNED key to the root too. A returned key ends at the root;
+     * when none exists the closest node stays there (the amortization applies to ordered
+     * probes too). BUMPS `_version` once. `key` itself need not be present. Fails closed on a
+     * non-finite key (typeof-guarded first).
      * @param {number} key  a finite number
      * @returns {number|undefined}
      */
@@ -3591,12 +3595,16 @@ export class SplayTree {
         let t = R[r];                             // else: min of the right subtree
         if (t === 0) return undefined;
         while (L[t] !== 0) t = L[t];
-        return K[t];
+        const kk = K[t];                          // splay the found key too, so a
+        this._splay(kk);                          // repeated probe walks O(1), not O(n)
+        return kk;
     }
 
     /**
      * The largest key STRICTLY less than `key`, or `undefined` if none. AMORTIZED O(log n):
-     * SPLAYS the closest node to the root and BUMPS `_version`. `key` itself need not be
+     * SPLAYS the closest node to `key` to the root; if the answer lies below the root, it then
+     * SPLAYS the RETURNED key to the root too. A returned key ends at the root; when none
+     * exists the closest node stays there. BUMPS `_version` once. `key` itself need not be
      * present. Fails closed on a non-finite key (typeof-guarded first).
      * @param {number} key  a finite number
      * @returns {number|undefined}
@@ -3611,7 +3619,9 @@ export class SplayTree {
         let t = L[r];                             // else: max of the left subtree
         if (t === 0) return undefined;
         while (R[t] !== 0) t = R[t];
-        return K[t];
+        const kk = K[t];                          // splay the found key too (mirror of
+        this._splay(kk);                          // successor)
+        return kk;
     }
 
     /**

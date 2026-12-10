@@ -384,11 +384,13 @@ export class SplayTree {
     set(key: number, value: number): this;
     /** Remove key; true if it was present, false if absent (idempotent). Non-finite key throws. */
     delete(key: number): boolean;
-    /** The smallest key strictly greater than key, or undefined. SPLAYS the closest node.
-     *  Non-finite key throws. */
+    /** The smallest key strictly greater than key, or undefined. SPLAYS the closest node to
+     *  key, then the RETURNED key too (it ends at the root); with no answer the closest node
+     *  stays at the root. Non-finite key throws. */
     successor(key: number): number | undefined;
-    /** The largest key strictly less than key, or undefined. SPLAYS the closest node.
-     *  Non-finite key throws. */
+    /** The largest key strictly less than key, or undefined. SPLAYS the closest node to
+     *  key, then the RETURNED key too (it ends at the root); with no answer the closest node
+     *  stays at the root. Non-finite key throws. */
     predecessor(key: number): number | undefined;
     /** A version-stamped, NON-splaying iterator over keys in [lo, hi] inclusive, ascending.
      *  Bounds may be +-Infinity (unbounded ends); NaN or lo > hi throws; any mutation

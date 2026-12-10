@@ -18,6 +18,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writes and their order are unchanged (parity vs 1.6.1: 0 differences over 256,000 seeded
   operations). The `MMH_MAX_CAPACITY` comment, which claimed every derived index stayed a
   positive int32, now states the bounds.
+- `SplayTree`: `successor` / `predecessor` walked to the neighbour without splaying it. After
+  `set(1..n)` ascending and `get(1)`, each repeated `successor(1)` read n + 4 child slots and left
+  the tree unchanged, Theta(n) per call. The returned key is now splayed to the root (one extra
+  top-down pass; when no answer exists, or the root is already the answer, nothing extra runs), so
+  a returned key ends at the root. Returned values are unchanged (parity vs 1.6.1: 0 differences
+  in returned values, size and version over 256,000 seeded operations); the tree shape after the
+  call differs by design. Child-slot reads in the probe (n = 1000 .. 64000, 2000 repeated calls):
+  first call about 2n, then 14 per call.
 
 ### Testing
 
@@ -33,11 +41,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   heap with live sizes from 2^30 + 1 to 2^31 - 1 (`popMin`, `popMax` and both build-shape
   sift-downs), a text gate that bans `<< 1` from the `MinMaxHeap` class code, and small-n parity
   against an exact reference. On 1.6.1's `LogN.js` 20 of the 47 fail.
+- New `test/SplayTreeNeighbourSplay.test.mjs` (26 tests): the returned key is at the root after
+  `successor` / `predecessor`, repeated calls read at most 32 child slots at n = 2^14 and 2^16,
+  and seeded root-check rows. On 1.6.1's `LogN.js` 12 of the 26 fail.
 
 ### Docs
 
 - LEDGER new entry #71 (the duplicate-pid rule of the BUSY probe).
 - LEDGER new entry #74 (the `MinMaxHeap` child-index wrap).
+- LEDGER new entry #75 (the `SplayTree` neighbour walk outside the splay).
+- `LogN.d.ts`, `llms.txt`, `README.md` and `decisions/0010-splaytree.md` (amendment to D-SP2) state
+  that `successor` / `predecessor` also splay the returned key.
 
 ## [1.6.1] - 2026-12-09
 

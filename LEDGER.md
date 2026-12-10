@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74 (end of B) were added after the first pass.
-A new entry takes the next free number (#75 on) and is placed at the end of its section; existing
+#71 (end of B), #72 and #73 (end of C), #74 and #75 (end of B) were added after the first pass.
+A new entry takes the next free number (#76 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -410,6 +410,45 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     speed was not measured (STATISTICAL; each sift-down's bytecode grew 290 -> 312 B, REPORTED).
     *Source: .handoff/evidence/u0/ (b1, review-r1/, fix-r1, review-r2/, final/);
     .handoff/TRIAGE-neon.md row D2; .handoff/PLAN-u0.md; test/MinMaxHeapBoundary.test.mjs.*
+
+75. **A neighbour walk outside the splay is not paid for by the potential: repeated successor =
+    Theta(n) per call.**
+    Found by the 2026-12-10 neon evaluation (TRIAGE row D1), re-derived by the burst probe
+    (`probe-d1.mjs`). Before the fix (`LogN.js` sha8 24c46b73 at 274c4d5; the SplayTree code is the
+    1.6.1 code) `SplayTree.successor` splayed the closest node to `key`, then walked to the
+    neighbour (the min of the right subtree) WITHOUT splaying it; `predecessor` mirrored it. The
+    walk is not part of any splay, so the amortized potential argument does not pay for it, and the
+    tree did not change: after `set(1..n)` ascending and `get(1)`, each repeated `successor(1)` read
+    n + 4 child slots, Theta(n) per call (n = 1000 / 4000 / 16000 / 64000, 2000 repeated calls,
+    predecessor mirror identical). The docs claimed amortized O(log n) for both (law 9). Ruling
+    (maintainer, verbatim): Q-N-D1 "Splay the found key (Recommended)". Fixed in the U-1 unit,
+    2026-12-10 (`LogN.js` sha8 114255d2): after the walk, `successor` / `predecessor` call `_splay`
+    on the returned key, so a returned key ends at the root; when none exists, or the root is
+    already the answer, nothing extra runs and the closest node stays at the root. `_version` still
+    bumps once on a non-empty tree (an empty tree returns before any splay or bump). Returned values
+    are unchanged; the tree shape after the call differs by design.
+    Probe after the fix: the first call reads about 2n child slots, then 14 per call (average over
+    2000 calls: 15 / 18 / 30 / 78 for n = 1000 / 4000 / 16000 / 64000); the frozen build reads
+    n + 4 on every call. Parity: a seeded probe against the frozen build gave 0 differences in
+    returned values (Object.is), size and `_version` over 64 seeds x 4000 ops (256,000); its
+    control (`predecessor` `<` changed to `<=`) gave 3340. Every measurement of the new build
+    here ran on 43bb8e0d, which differs from 114255d2 in comments only (node v26.8.2).
+    Gates (DETERMINISTIC, `test/SplayTreeNeighbourSplay.test.mjs`, 26 tests): the returned key is
+    the root after each call, a read bound of <= 32 child-slot reads per repeated call at
+    n = 2^14 and 2^16, and seeded root-check rows. Revert check: the 1.6.1 `LogN.js` reads
+    14 pass / 12 fail (4 repeated-call rows, which fail first on "the returned key is at the
+    root", and 8 seeded root-check rows). Torture: rc 0, 0 B/op. The scavenge lanes
+    (`test/perf`, both shards): no cell moved by more than one scavenge against the frozen
+    build (the non-inlined shard 24-25 of a budget of 30). Engine review r1 rejected one comment
+    sentence; r2 approved.
+    Lesson: a walk done outside the splay is free only if something pays for it; a query that
+    reads more than O(log n) nodes must restructure what it walked, or the amortized bound does
+    not cover it.
+    Limits (law 8): speed was not measured (STATISTICAL); the bytecode of `successor` and
+    `predecessor` grew 155 -> 168 B each (REPORTED, 3 runs of the lite-utils bytecode-budget
+    diff). The read counts above are from one probe on node v26.8.2.
+    *Source: .handoff/evidence/u1/ (B1, B3 logs); .handoff/TRIAGE-neon.md row D1;
+    .handoff/PLAN-u1.md; test/SplayTreeNeighbourSplay.test.mjs.*
 
 ---
 

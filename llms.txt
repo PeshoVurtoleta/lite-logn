@@ -655,7 +655,10 @@ The roster (one member per session, each landing append-only):
   - `delete(key)` -> boolean (idempotent). AMORTIZED O(log n): splay the target to the root,
     then JOIN its two subtrees (splay the max of the left subtree up, hang the right there).
   - `successor(key)` / `predecessor(key)` -> number | undefined. STRICT. AMORTIZED O(log n):
-    each SPLAYS the closest node to `key` to the root and bumps the version.
+    each SPLAYS the closest node to `key` to the root, then (if the answer lies below the root)
+    SPLAYS the RETURNED key to the root too, and bumps the version once (an empty tree returns
+    undefined with no bump). A returned key ends at the root; when none exists the closest node
+    stays there.
   - `rangeIter(lo, hi)` -> IterableIterator<number>. Keys in [lo, hi] INCLUSIVE, ascending; a
     NON-splaying, VERSION-STAMPED in-order walk (leaves _root + _version byte-identical). Bounds
     may be +-Infinity; NaN or lo > hi throws; any mutation mid-iteration (INCLUDING a get/has,

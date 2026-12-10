@@ -11,9 +11,10 @@
  *   - empty / missing query -> undefined (no throw);
  *   - set on an existing key UPDATES the value in place (no new node, size steady);
  *   - the BST invariant holds after every op (in-order ascending, no cycle, size correct);
- *   - the SPLAY contract: get / has / successor / predecessor move the touched (or closest)
- *     node to the ROOT and BUMP the version; rangeIter / forEach / [Symbol.iterator] are
- *     NON-splaying (leave _root + _version byte-identical);
+ *   - the SPLAY contract: get / has move the touched (or closest) node to the ROOT, and
+ *     successor / predecessor splay the closest node, then the returned key (see
+ *     SplayTreeNeighbourSplay.test.mjs); all four BUMP the version; rangeIter / forEach /
+ *     [Symbol.iterator] are NON-splaying (leave _root + _version byte-identical);
  *   - delete JOINS correctly (all keys survive except the removed one, order intact);
  *   - successor / predecessor are STRICT;
  *   - re-entrancy: mutating inside rangeIter throws [lite-logn] -- INCLUDING a get (a read

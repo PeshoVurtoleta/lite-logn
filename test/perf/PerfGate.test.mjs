@@ -799,7 +799,7 @@ const spDeleteChurn = {
 
 /**
  * successor churn: a strictly-greater lookup on a resident cycling key (SPLAYS the closest
- * node), folded into an int32 accumulator. Zero allocation.
+ * node, then the returned key), folded into an int32 accumulator. Zero allocation.
  */
 const spSuccessorChurn = {
     name: 'SplayTree successor churn',

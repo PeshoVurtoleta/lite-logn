@@ -40,6 +40,16 @@ consequence is loudly documented -- an in-flight `rangeIter` fails closed even o
 re-descend by key each step (so NO scratch stack is allocated) and leave `_root` +
 `_version` byte-identical (tested).
 
+*Amendment 2026-12-10 (U-1, TRIAGE D1, maintainer ruling Q-N-D1 "Splay the found key", LEDGER
+#75).* The text above is kept as written. `successor` / `predecessor` splay the closest node to
+`key` to the root (as before) and, when the answer lies below the root, then splay the RETURNED
+key to the root too (one extra top-down pass). A returned key ends at the root; when none exists
+the closest node stays there. `_version` still bumps once per call on a non-empty tree (an
+empty tree returns `undefined` before any splay or bump). Before the amendment the neighbour
+was walked but not splayed, so after `set(1..n)` ascending and `get(1)` each repeated
+`successor(1)` read n + 4 child slots (Theta(n) per call); the returned values are unchanged,
+the tree shape after the call differs by design.
+
 **D-SP3 LEAN surface (no rank / select / split / merge).** SplayTree ships NO subtree-size
 column and therefore NO order statistics (rank / select) and NO split / merge. Treap and
 Scapegoat already carry the augmented / order-statistic surface; the splay tree's
