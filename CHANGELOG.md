@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-10
+
 ### Fixed
 
 - `MinMaxHeap`: both sift-downs computed the child index as `(hole << 1) + 1`; the shift wraps
@@ -44,6 +46,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New `test/SplayTreeNeighbourSplay.test.mjs` (26 tests): the returned key is at the root after
   `successor` / `predecessor`, repeated calls read at most 32 child slots at n = 2^14 and 2^16,
   and seeded root-check rows. On 1.6.1's `LogN.js` 12 of the 26 fail.
+- `npm test` now runs 1140 tests (measured by two gate runs of 2026-12-10 at commit 0860d9e,
+  each 1140 pass, 0 fail).
 
 ### Docs
 
@@ -1581,7 +1585,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...HEAD
+[1.6.2]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.4...v1.6.0
 [1.5.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.3...v1.5.4

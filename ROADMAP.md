@@ -910,7 +910,7 @@ depend on the D-01 NodePool being bound (SkipList).
 
 ### Queued -- Tier 3 (presets + substrate; one line each, fold in when earned)
 
-- **DaryHeap** -- LANDED for 1.6.0 (unreleased) as the 4-ary preset `QuadHeap`, a standalone class, not an
+- **DaryHeap** -- LANDED and released in 1.6.0 as the 4-ary preset `QuadHeap`, a standalone class, not an
   option of BinaryHeap (ADR 0023); this supersedes the `DaryHeap` / `BinaryHeap({arity:d})` sketch.
 - **Fenwick2D** -- the Fenwick trick in 2D, a flat-array PRESET of Fenwick.
 - **NodePool** -- the shared pointer-free allocator; substrate, reconciled with
@@ -1705,15 +1705,15 @@ projections for lite-logn's tuned code, not measurements of it.
 | --- | --- | --- | --- |
 | C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (B = 8-16, linked leaves, private node pool). Reverses the RESEARCH section 4 B-tree exclusion for the in-memory case only; LSM stays out | **maintainer decision** (reverse the boundary) + ADR | large |
 | C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | none -- DECLINED 2026-12-10 (research burst logn-eytz; LEDGER #72; RESEARCH 17). `keyAt` / `select` would have stayed O(1) (RESEARCH 17.1) | small-medium |
-| C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED for 1.6.0, unreleased (ADR 0023; LEDGER #66 - #68) | small |
-| C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, unreleased (REPORTED; README "Beyond the gated window") | small |
+| C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED, released in 1.6.0 (ADR 0023; LEDGER #66 - #68) | small |
+| C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, released in 1.5.4 (REPORTED; README "Beyond the gated window") | small |
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
 | C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | none -- LANDED 1.5.3; re-run done 2026-12-06 (LEDGER #40) | tiny |
 
 ### Order (recommended)
 
 1. **C6 + C4:** cheap, and they make every later claim measurable.
-2. **C3:** decided and LANDED for 1.6.0 (unreleased): measured on the tuned code (LEDGER #66),
+2. **C3:** decided, LANDED and released in 1.6.0: measured on the tuned code (LEDGER #66),
    shipped as the class `QuadHeap`, not as an option of `BinaryHeap`; the 1.6.0 A/B is
    REPORTED in ADR 0023.
 3. **C2:** DECLINED 2026-12-10 (ruling Q-E1 a; LEDGER #72; RESEARCH 17): the Eytzinger
