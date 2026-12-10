@@ -756,7 +756,7 @@ async function main() {
 
     // BinomialHeap: one out-of-loop standalone heap prefilled to capacity (its own arena).
     // Each lane is a real hot op that MUST allocate zero bytes -- the six columns + the private
-    // NodePool are fixed at construction; the binary-carry union (_unionInto, shared by push AND
+    // NodePool are fixed at construction; the binary-carry unions (_pushUnion for push, _unionInto for
     // meld), the child-list reversal + root rescan in popMin, and the forest walk all use only
     // local scalars + slot indices, never a heap object.
     const binh = new BinomialHeap(CAP, 'min');
@@ -781,7 +781,7 @@ async function main() {
     // REPEATEDLY without allocating a fresh donor each call, the donor is REFRESHED in place
     // (white-box scalar resets -- this torture gate is already white-box over _pool internals) and
     // then reloaded. The measured body is the public meld() carry (_unionInto) + the drain, which
-    // MUST allocate zero bytes -- the carry is byte-identical to push's, and no ctor runs in the
+    // MUST allocate zero bytes -- the carry is `_unionInto` (push's `_pushUnion` uses the same `_extreme` / `_link` steps), and no ctor runs in the
     // lane, so a non-zero reading here would be a real regression, not the refresh.
     const [accB, donorB] = BinomialHeap.arena(CAP, 'min', 2);
     let mbk = 0;

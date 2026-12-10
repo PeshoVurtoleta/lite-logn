@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74 and #75 (end of B) were added after the first pass.
-A new entry takes the next free number (#76 on) and is placed at the end of its section; existing
+#71 (end of B), #72 and #73 (end of C), #74, #75 and #76 (end of B) were added after the first pass.
+A new entry takes the next free number (#77 on) and is placed at the end of its section; existing
 numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -449,6 +449,51 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     diff). The read counts above are from one probe on node v26.8.2.
     *Source: .handoff/evidence/u1/ (B1, B3 logs); .handoff/TRIAGE-neon.md row D1;
     .handoff/PLAN-u1.md; test/SplayTreeNeighbourSplay.test.mjs.*
+
+76. **A push that walks the whole root list: "push O(1) amortized" was false for reads.**
+    Found by the 2026-12-10 neon evaluation (TRIAGE row X2). Before the fix (`LogN.js` sha8
+    6afbfbe8 at d4dcc9a, 1.6.2) `BinomialHeap.push` ended in `_unionInto(slot)`, which merges the
+    new order-0 root and then walks the WHOLE root list; once the carry dies every remaining step
+    is a no-op advance. The docs said "push O(1) amortized" (law 9): true for links (a pure push
+    makes about 1 link, in both builds), false for reads. Statistic A1: R = (`_order` + `_sibling`
+    index reads) per push over N pure pushes: the frozen build reads 26.2-26.7 / 32.3-32.7 /
+    35.3-35.7 at N = 2^10 / 2^14 / 2^16 (R(2^16) - R(2^10) about 9.04, about 1.5 per doubling); the new build reads
+    5.74-6.23 with R(2^16) - R(2^10) <= 0.025. Ruling (maintainer, verbatim): Q-N-X2 "Push-only union
+    (Recommended)"; Q-U2-K1 "Leave BOUNDARY (Recommended)"; Q-U2-K2 "Pin 1.3.0 BOUNDARY
+    (Recommended)".
+    Fixed in the U-2 unit, 2026-12-10 (`LogN.js` sha8 37f12442): a new private `_pushUnion(slot)`
+    (push-only union: the carry stops at the first order gap); `push` calls it. `_unionInto`,
+    `_mergeRoots`, `popMin` and `meld` are unchanged. `push` is O(1) amortized by the root-count
+    potential (`popMin` pays). The measurements below ran on 21c0571b, which differs from 37f12442
+    in one JSDoc clause only (node v26.8.2).
+    Parity: a probe against the frozen build gave 0 differences over 128 runs (64 seeds x 2 kinds),
+    1,320,181 operations, comparing every column, the pool and the view scalars after every
+    operation; the 2^16-push ties lane was identical (structure and drain). Control mutants (m1
+    swapped compare, m2 no `_min` fix-up) differed in 128 of 128 runs.
+    Gates: DETERMINISTIC, `test/BinomialHeapPushUnion.test.mjs` (21 tests): A1 bound R <= 8.0 and
+    R(2^16) - R(2^10) <= 0.25 with controls; A2 an independent oracle (root orders are the set
+    bits of the size, `_min` is a live root, `peekMinKey`, a sorted drain) with must-fail
+    controls. Revert check: the frozen `LogN.js` gives 14 pass / 4 fail (the A1 rows) / 3 skip
+    (controls that need `_pushUnion`); the new build 21 of 21. Torture: rc 0, 0 B/op, major 0.
+    Scavenge lanes (`test/perf/Kinds.mjs`, DETERMINISTIC): in the normal shard `BinomialHeap`
+    `push/popMin` and `meld` frac / p31 / n31 / p53 cells (8) went from 12 to 0 (likely because
+    push now inlines into the lane: TurboFan inlines `_pushUnion` into `push`; the lane-level
+    inlining is not traced), so they left BOUNDARY and are gated at zero; kinds 771 of 771, noinline 644 of 644
+    (noinline cells unchanged: 12, and 13 for `meld` n31 / p53); the frozen build is red on
+    exactly those 8 cells. The Harness G-EXIT re-derivation now uses a pinned
+    `BOUNDARY_AT_1_3_0` (52 of 52). Engine review r1 rejected two literal items (a false JSDoc
+    clause; the A2 oracle failed by non-termination on a `_min` mutant); r2 approved.
+    Lesson: an amortized claim has to be stated per resource; links were O(1) while index reads
+    were not, and only a read-count statistic told them apart. A merge routine shared by two
+    callers pays for the more general caller on the cheaper one.
+    Limits (law 8): speed was not measured (STATISTICAL). Bytecode (REPORTED): `push` 287 -> 287,
+    `_pushUnion` 194 vs `_unionInto` 246 (`_mergeRoots` 173, off the push path); TurboFan inlines
+    `_pushUnion` into `push`, Maglev declines it (>= 100), as it declined `_unionInto`. The
+    push / popMin churn lane (alternating at n = 2^k) makes 9 / 13 / 17 links per push in both
+    builds: the full carry is structural. Read counts are from one probe on node v26.8.2.
+    *Source: .handoff/evidence/u2/ (gates.log, parity.log, kinds-r2-*.log, kinds-r3-*.log,
+    revert/, bytecode.log, inline.log); .handoff/TRIAGE-neon.md row X2; .handoff/PLAN-u2.md;
+    test/BinomialHeapPushUnion.test.mjs.*
 
 ---
 

@@ -172,7 +172,7 @@ test('differential fuzz: N-heap arena vs sorted-array multiset oracles, interlea
 
 // --- the binary-carry "three trees of equal order" case --------------------
 
-test('binary carry: three trees of equal order collapse correctly (push ripple AND meld list-collision)', () => {
+test('binary carry: push ripple (no three equal-order roots) AND meld list-collision (three trees of equal order)', () => {
     // push ripple: 2^k-1 -> 2^k -> 2^k+1 crosses every carry depth at once.
     for (const n of [7, 8, 9, 15, 16, 17, 31, 32, 33]) {
         const h = new BinomialHeap(64, 'min');

@@ -3993,7 +3993,8 @@ export class BinomialHeap {
 
     /**
      * Insert entity `id` with priority `key`. O(1) amortized (O(log n) worst -- a full
-     * binary carry). Fails closed: a non-finite / non-number key (checked FIRST), a
+     * binary carry); the carry stops at the first order gap (O(1) amortized by root
+     * count; popMin pays). Fails closed: a non-finite / non-number key (checked FIRST), a
      * non-integer / out-of-range id, a full arena, or a consumed heap each throw
      * `[lite-logn]` as a no-op (size unchanged).
      * @param {number} id   integer in [0, 2^32), an OPAQUE payload (not required unique)
@@ -4015,7 +4016,7 @@ export class BinomialHeap {
         }
         this._n++;
         this._version = (this._version + 1) | 0; // S5
-        this._unionInto(slot); // single-node union (binary carry); _min preserved inline
+        this._pushUnion(slot); // push-only union: carry to the first order gap; _min preserved inline
     }
 
     /**
@@ -4190,11 +4191,46 @@ export class BinomialHeap {
     }
 
     /**
+     * @private push-only union of the single order-0 node `slot` (links already zeroed)
+     * into `this._head`. Invariant I: a completed union leaves the root orders strictly
+     * increasing and distinct. So with an empty heap or no order-0 root the slot is
+     * spliced in front and nothing carries; otherwise the carry is always the list front
+     * (head === curr, no prev) and three-in-a-row is impossible (S[next] has order >
+     * O[next]). After the first order gap the full union only advances, so this stops
+     * there. Same compare orientation ((h0, slot), then (carry, root)) and the same final
+     * writes as `_mergeRoots` + `_unionInto` (tie order [h0, slot, rest]): the columns,
+     * `_head` and `_min` stay byte-identical; the extreme-arm `_min` fix-up fires when
+     * the carry ties an order >= 1 `_min` root; the else-arm one cannot fire on a valid
+     * heap and is kept for parity with `_unionInto` (`_min` maintenance unchanged by
+     * ruling). O(1) amortized by root count (popMin pays); no `_mergeRoots` call, Smi
+     * args, no return.
+     */
+    _pushUnion(slot) {
+        const S = this._sibling, O = this._order;
+        let curr = this._head;
+        if (curr === 0 || O[curr] !== 0) { S[slot] = curr; this._head = slot; return; }
+        S[slot] = S[curr]; let next = slot;   // _mergeRoots tie order: [h0, slot, rest]
+        do {
+            if (this._extreme(curr, next)) {
+                S[curr] = S[next];
+                this._link(next, curr);                 // next -> child of curr
+                if (this._min === next) this._min = curr;
+            } else {
+                this._link(curr, next);                 // curr -> child of next
+                if (this._min === curr) this._min = next;
+                curr = next;
+            }
+            next = S[curr];
+        } while (next !== 0 && O[curr] === O[next]);
+        this._head = curr;
+    }
+
+    /**
      * @private union the root list `h2` into `this._head`: merge order-sorted, then
      * walk the merged list doing a BINARY CARRY -- link consecutive equal-order roots
      * (the extreme becomes parent), skipping the classic three-in-a-row case. The
      * cached `_min` is preserved in O(1) whenever a tie demotes it to a child. This is
-     * the shared hot body behind both push and meld.
+     * the full union behind meld and popMin.
      */
     _unionInto(h2) {
         const S = this._sibling, O = this._order;

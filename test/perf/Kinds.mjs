@@ -652,7 +652,10 @@ export const BOUNDARY = new Set([
     'SplayTree.delete', 'SplayTree.successor', 'SplayTree.predecessor',
     'SortedArray.successor', 'SortedArray.predecessor', 'SortedArray.select', 'SortedArray.min', 'SortedArray.max', 'SortedArray.keyAt',
     'MinMaxHeap.push/popMin', 'MinMaxHeap.popMax', 'MinMaxHeap.peekMinKey', 'MinMaxHeap.peekMaxKey',
-    'BinomialHeap.push/popMin', 'BinomialHeap.peekMinKey', 'BinomialHeap.meld',
+    // U-2 (_pushUnion, LEDGER #76) CLOSED BinomialHeap.push/popMin and BinomialHeap.meld to 0 in the
+    // normal shard (push now inlines into the lane), so they LEAVE BOUNDARY and are gated at ZERO --
+    // the stale-BOUNDARY check forced this removal. peekMinKey still boxes its return (12, k=1) and stays.
+    'BinomialHeap.peekMinKey',
     'PairingHeap.decreaseKey', 'PairingHeap.keyOf', 'FibonacciHeap.keyOf',
     'MergeSortTree.countLE', 'MergeSortTree.rangeCount',
     'WaveletTree.access', 'WaveletTree.rank', 'WaveletTree.select', 'WaveletTree.quantile',

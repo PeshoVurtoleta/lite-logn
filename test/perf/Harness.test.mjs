@@ -536,6 +536,14 @@ test('PerfGate: the scenarios array registers exactly 75 unique identifiers, end
 });
 
 // ---- static: the G-EXIT record agrees with the registry ---------------------------
+// G-EXIT-1.3.0.md is a HISTORICAL record (never edited), so its rows re-derive from BOUNDARY as it
+// stood then: the live set plus the lanes a later fix CLOSED to 0 and removed from it. U-2
+// (_pushUnion, LEDGER #76) removed BinomialHeap.push/popMin and BinomialHeap.meld (the live Kinds
+// gate holds them at ZERO); the record keeps their k1 / 18 rows. Dropping a name here turns the
+// G-EXIT kinds check red.
+const BOUNDARY_AT_1_3_0 = new Set([...BOUNDARY,
+    'BinomialHeap.push/popMin', 'BinomialHeap.meld', // U-2, LEDGER #76
+]);
 function gexitRows(section) {
     const md = fs.readFileSync(path.join(HERE, 'G-EXIT-1.3.0.md'), 'utf8').split('\n');
     const rows = [];
@@ -558,9 +566,9 @@ for (const [section, total, red] of [['kinds', 639, 114], ['noinline', 534, 133]
             const lane = byId.get(r.id);
             assert.ok(lane, 'G-EXIT row for unknown lane ' + r.id);
             const ni = r.shard.indexOf('ni-') === 0;
-            const k = (!ni && !BOUNDARY.has(r.id)) ? 0 : laneK(lane, r.kind, ni);
+            const k = (!ni && !BOUNDARY_AT_1_3_0.has(r.id)) ? 0 : laneK(lane, r.kind, ni);
             assert.equal(r.k, 'k' + k, r.id + ' [' + r.kind + '] ' + r.shard + ' k');
-            assert.equal(r.budget, budgetFor(lane, r.kind, ni, 12), r.id + ' [' + r.kind + '] ' + r.shard + ' budget');
+            assert.equal(r.budget, budgetK(k, 12), r.id + ' [' + r.kind + '] ' + r.shard + ' budget');
             assert.equal(r.verdict, r.scav <= r.budget ? 'PASS' : 'FAIL', r.id + ' [' + r.kind + '] verdict');
         }
     });

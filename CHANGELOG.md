@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `BinomialHeap`: `push` ended in `_unionInto`, which merges and then walks the WHOLE root list;
+  after the carry dies every remaining step is a no-op advance. The docs said "push O(1)
+  amortized"; the link count was O(1) (about 1 link per pure push); the index reads were not. Index reads
+  of `_order` + `_sibling` per push over N pure pushes: 26.2-26.7 / 32.3-32.7 / 35.3-35.7 at
+  N = 2^10 / 2^14 / 2^16 (R(2^16) - R(2^10) about 9.04, about 1.5 per doubling) in 1.6.2; 5.74-6.23 with R(2^16) - R(2^10) <= 0.025
+  now. `push` now calls a new private `_pushUnion(slot)` (push-only union: the carry stops at the
+  first order gap). `_unionInto`, `_mergeRoots`, `popMin` and `meld` are unchanged. Results are
+  byte-identical to 1.6.2 (parity: 0 differences over 128 seeded runs, 1,320,181 operations,
+  every column, the pool and the view scalars checked after every operation). `push` is O(1)
+  amortized by the root-count potential (`popMin` pays). Measured on node v26.8.2 on a build that
+  differs from the final `LogN.js` in one JSDoc clause only.
+
+### Testing
+
+- New `test/BinomialHeapPushUnion.test.mjs` (21 tests): the read-count statistic R <= 8.0 and
+  R(2^16) - R(2^10) <= 0.25 with controls, plus an independent oracle (root orders are the set
+  bits of the size, `_min` is a live root, `peekMinKey`, a sorted drain) with must-fail controls.
+  On 1.6.2's `LogN.js`: 14 pass, 4 fail (the read-count rows), 3 skip (controls that need
+  `_pushUnion`).
+- `test/perf/Kinds.mjs`: the `BinomialHeap` `push/popMin` and `meld` frac / p31 / n31 / p53
+  cells (8, normal shard) went from 12 to 0 scavenges, likely because `push` now inlines into
+  the lane (TurboFan inlines `_pushUnion` into `push`; the lane-level inlining is not traced); they leave the BOUNDARY set and are gated at zero. The noinline cells are
+  unchanged. `test/perf/Harness.test.mjs` re-derives the G-EXIT check from a pinned
+  `BOUNDARY_AT_1_3_0`.
+
+### Docs
+
+- LEDGER new entry #76 (the `BinomialHeap` push root-list walk).
+- Comment and title text only: `test/torture.mjs`, `test/perf/PerfGate.test.mjs` and
+  `test/BinomialHeapBoundary.test.mjs` no longer say push shares `_unionInto` with `meld`; the
+  README witness paragraph says `push` is O(1) amortized, not worst-case.
+
 ## [1.6.2] - 2026-12-10
 
 ### Fixed

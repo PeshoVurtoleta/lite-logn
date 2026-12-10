@@ -877,7 +877,7 @@ const binhReadMix = {
  * heap fails closed on reuse), so to drive the meld hot body REPEATEDLY the donor is
  * refreshed in place (white-box scalar resets -- alloc-free) then reloaded; the melded
  * result is drained back so the arena returns to empty. The measured body is the public
- * meld() binary-carry (byte-identical to push's) + the drain, which allocates zero bytes.
+ * meld() binary-carry (`_unionInto`; push's `_pushUnion` uses the same `_extreme` / `_link` steps) + the drain, which allocates zero bytes.
  */
 const binhMeldChurn = {
     name: 'BinomialHeap meld + arena-churn',
