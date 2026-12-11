@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-11
+
 ### Fixed
 
 - `BinomialHeap`: `push` ended in `_unionInto`, which merges and then walks the WHOLE root list;
@@ -18,7 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   byte-identical to 1.6.2 (parity: 0 differences over 128 seeded runs, 1,320,181 operations,
   every column, the pool and the view scalars checked after every operation). `push` is O(1)
   amortized by the root-count potential (`popMin` pays). Measured on node v26.8.2 on a build that
-  differs from the final `LogN.js` in one JSDoc clause only.
+  differs from the 1.6.3 `LogN.js` in one JSDoc clause and the `VERSION` line only.
 
 ### Testing
 
@@ -32,6 +34,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the lane (TurboFan inlines `_pushUnion` into `push`; the lane-level inlining is not traced); they leave the BOUNDARY set and are gated at zero. The noinline cells are
   unchanged. `test/perf/Harness.test.mjs` re-derives the G-EXIT check from a pinned
   `BOUNDARY_AT_1_3_0`.
+- `npm test` now runs 1161 tests (measured by the gate run of 2026-12-11 at commit f85bf2b,
+  1161 pass, 0 fail).
 
 ### Docs
 
@@ -1619,7 +1623,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...HEAD
+[1.6.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.5.4...v1.6.0

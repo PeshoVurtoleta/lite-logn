@@ -299,7 +299,7 @@ The members' gated op-rows report **0 B/op** across the `n = 1e3..1e6` sweep, wi
 
 | Export | Type | Value | Meaning |
 | --- | --- | --- | --- |
-| `VERSION` | `string` | `'1.6.2'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
+| `VERSION` | `string` | `'1.6.3'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
 
 ### BinaryHeap
 
@@ -1323,7 +1323,7 @@ Gated witness numbers (this machine, shared R^2 floor 0.958): BinaryHeap `pop` R
 
 ## Testing
 
-`node:test` only, zero runtime deps. `npm test` runs 1140 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
+`node:test` only, zero runtime deps. `npm test` runs 1161 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
 
 - `npm test` -- per-member contract + boundary + fuzz-vs-oracle suites, plus the cross-member `QaAudit` block (VERSION trinity, author-spelling guard, ASCII-only source, the six-file pack).
 - `npm run torture` -- `node --expose-gc test/torture.mjs`: 0 B/op on every hot path, `gc major = 0`, leak tracker `size 0/0`.
