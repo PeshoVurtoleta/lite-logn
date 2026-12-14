@@ -1251,16 +1251,32 @@ Source: the same scan of Volume 3, 2nd edition (1998), read through OCR by the l
 was run or timed; lines marked DERIVED are our own arithmetic, not the book's.
 
 ### 21.1 C1 BPlusTree: design inputs from section 6.2.4
-"Order m" below is Knuth's: at most m children, so at most m - 1 keys per node.
+Two conventions meet here, and the ADR must pin one. Knuth's order m counts CHILDREN: at most m, so at most m - 1 keys.
+ROADMAP section 11 counts KEYS (B = 8-16, "one or two cache lines of keys"). Below, m is Knuth's and B is ROADMAP's: at
+most B entries in a leaf, at most B keys and B + 1 children in a branch node, so m = B + 1. At 16 the two readings give
+16 keys (128 B) with a minimum of 8, or 15 keys (120 B) with a minimum of 7: the minimum sets the pool bound.
 
 - **In-node search** (page 483): sequential when a node is small, binary when it is large. With B <= 16 (ROADMAP
   section 11) the linear arm of 18.3 is the one to expect, but both arms stay in the plan.
 - **Keys in the leaves, leaves linked in order** (page 486) is the variant C1 plans.
-- **Splits are rare**: fewer than 1 / (ceil(m/2) - 1) per insertion on average while building by insertion (page 486).
-  The worst single insertion still splits every level, so the max-single-op disclosure stands.
+- **Splits are rare**: fewer than 1 / (ceil(m/2) - 1) per insertion on average while building by insertion (page 486):
+  1/8 at B = 16. That is an insert-only bound for a B-tree, not a promise for mixed insert and delete.
+- **The class is WORST-CASE O(log n), not amortized** (DERIVED). A cascading split or merge visits each level once and
+  moves O(B) slots there, so one operation costs O(B log_B n) with B fixed. ROADMAP section 11 files it under
+  "amortized class"; that understates it (Scapegoat's O(n) rebuild is the amortized case). Nodes touched by the worst
+  single operation can be counted, so that bound can be a DETERMINISTIC gate; its time is REPORTED.
+- **Mixed insert and delete can thrash** (DERIVED). With 17 children at most and 9 at least, a full branch node splits
+  9 + 9, and one child fewer merges it back to 17: a load that sits on that edge can cascade through every level again
+  and again. Still O(log n) each, but splits are no longer rare. Letting branch nodes fall to 8 children before a merge
+  (maximum >= 2 x minimum) removes it. Test load: insert and delete around a full path.
+- **Order statistics need a count per child.** `SortedArray` has O(log n) `rank` and O(1) `select` / `keyAt`. A B+tree
+  without counts can only walk the leaf chain, O(n / B). With counts both are O(log n), but every insert of a new key
+  and every delete then writes one count per level, not only the ones that split. Ledger law 4: pay for the column, or
+  leave both ops off and route them to `SortedArray` (Treap and Scapegoat have them too). An ADR choice.
 - **Average fill on random insertions is about ln 2 = 69.3%** (Yao, page 489).
 - **Do not size the fixed pool by that average.** DERIVED: the half-full minimum is the bound that holds for any
-  input, so a capacity promise needs about N / ceil(B/2) leaves plus the branch levels above them.
+  input, so a capacity promise needs about N / ceil(B/2) leaves plus the branch levels above them. For N = 1,000,000
+  that is 125,000 leaves at a minimum of 8, and 142,857 at a minimum of 7.
 - **Ascending keys are the bad case for plain splits**: each split leaves a half-full node that is never filled again.
   The answer to exercise 3 (order 101) gives the key that first adds the same new level: the 265,301st with plain
   splits, the 1,030,301st when a full node first passes keys to a sibling.
