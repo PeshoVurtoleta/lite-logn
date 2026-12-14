@@ -1072,3 +1072,226 @@ QUIET at that call).
 Verdict proposed: decline C2 as registered (PROPOSAL Q-E1 a); the in-cache branchless finding is
 a separate, not-yet-registered question. Ruled 2026-12-10 (PROPOSAL section 0): Q-E1 a, C2
 DECLINED (LEDGER #72); Q-E14 a, a ROADMAP section 11 lead.
+
+## 18. Outside-repo intake: amh-code + codelibrary (2026-12-13) -- five leads, two with a probe
+
+Sources: https://github.com/sslotin/amh-code (NO licence file: ideas and citation only, never copy its code) and
+https://github.com/indy256/codelibrary (Unlicense, public domain). Read 2026-12-13 over the GitHub API by the parent
+orchestrator. Full note + evidence (local, outside this repo): `../Research/outside-repos-2026-12-13/`. NOT reviewed, NOT
+ruled; every item is a lead. Nothing shipped changes.
+
+Probe provenance: 2026-12-13, Apple arm64, Node v26.8.2, 3 runs under the quiet lock, load1 2.6-2.9 (host PRELIMINARY),
+no other busy node, K = 11 rotated rounds, A/A copy per cell (medians 0.979-1.016), results checked equal across arms.
+Standalone kernels, not this package's classes.
+
+### 18.1 Fenwick: one empty cell per 1,024 (probed: a small gain, only at large n)
+Cells touched by one op sit at multiples of large powers of two, so at large n they share few cache sets. amh-code's
+`fenwick-holes` stores cell k at k + (k >> 10): same API, same steps. Time against the plain layout, random indexes over a
+Float64Array (round medians, range of 3 runs; below 1 = faster):
+
+| n | prefix | update |
+|---|---|---|
+| 2^12 | 0.96-0.98 | 1.01-1.11 |
+| 2^16 | 0.95-0.97 | 1.06-1.07 |
+| 2^20 | 0.97 | 1.02-1.04 |
+| 2^22 | 0.90-0.91 | 0.86-0.90 |
+
+Reading: about 10% faster at 2^22 (a 32 MB column), but updates get 1-11% SLOWER up to 2^20. Not worth an engine change on
+these numbers: every index into `_t` in update / prefix / search / build would carry the extra shift. Reopens with a
+consumer at n >= 2^22, or a host where the effect is larger (hosted x86 not measured).
+
+### 18.2 A read-heavy prefix-sum tree, 16 children per node (probed: prefix only, best case)
+Each cell holds the sum of its earlier siblings, so prefix(i) is one read per level (5 at n = 2^20) and has no
+data-dependent branch. Prefix time against Fenwick, range of 3 runs:
+
+| n | Fenwick ns | 16-wide ns | ratio |
+|---|---|---|---|
+| 2^12 | 14.1-14.2 | 0.94-4.73 | 0.07-0.34 |
+| 2^16 | 20.2-20.3 | 1.22-4.69 | 0.06-0.23 |
+| 2^20 | 26.3-26.5 | 2.80-2.89 | 0.11 |
+| 2^22 | 41.1-41.3 | 5.21-5.33 | 0.13 |
+
+Caveats: the probe's tree is written out per level with constant offsets and no method call, so this is an upper bound
+for a real member. The two small sizes are unstable between runs. UPDATE WAS NOT MEASURED: it writes up to 16 cells per
+level, and amh-code relies on AVX2 for it. Only for many reads per write; needs a consumer, then a burst with update and
+mixed arms.
+
+### 18.3 C1 BPlusTree: what a B-tree gains without SIMD (amh-code's own logs, not ours)
+ns per find, C++, machine not named in the logs. Scalar columns are `btree-scalar.cc`, B = 32:
+
+| n | std::set | absl B-tree | scalar linear | scalar branchless | AVX2 |
+|---|---|---|---|---|---|
+| 10,000 | 106.3 | 90.0 | 63.6 | 52.6 | 12.3 |
+| 948,996 | 846.1 | 208.1 | 198.5 | 187.4 | 63.9 |
+| 8,548,017 | 1653.7 | 457.1 | 346.7 | 333.2 | 118.6 |
+
+The scalar versions, the closest to JS, win 1.7-2.0x over std::set at 10,000 and 4.8-5.0x at 8.5 million. Insert favours the
+linear node (106.5 against 137.8 ns at 10,000), so plan both in-node searches as arms. Never quote the AVX2 column for JS.
+That tree has no delete and no capacity check and lets duplicates in: the hard half of C1 is not there.
+
+### 18.4 Range add + range sum from two Fenwicks (unmeasured)
+codelibrary `FenwickTreeExtended`. LEDGER law 5 declines lazy propagation because of the push-down in every op; this form has
+no push-down, so the law's stated reason does not reach it. Sum only. Cost: twice the cells, and stored values scaled by the
+index, which tightens Fenwick's exact-sum budget. Needs a consumer.
+
+### 18.5 CartesianTree: O(1) range-minimum in O(n) space (correctness checked, speed unmeasured)
+ADR 0020 keeps binary lifting (O(log n) query, O(n log n) space) and rejected the four-Russians form because a sorted input
+degenerates to a chain. Schieber-Vishkin LCA (codelibrary `lca_rmq_schieber_vishkin`) is a different mechanism: no Euler tour,
+no blocks, a fixed number of word operations per query at any depth. An iterative Python build matched brute force on 70,405
+queries (sorted, reversed, all-equal, few-values and random input, n up to 20,000; leftmost minimum on ties): 0 mismatches.
+Five integer columns replace n x (ceil(log2 n) + 1). codelibrary's own build recurses; a port must not. If adopted, the
+D-CT5 comparison with lite-o1 SparseTable (O(1) query, O(n log n) space) changes and must be rewritten.
+
+### 18.6 codelibrary as a test oracle -- with a warning
+Useful as a second reference for Fenwick, SegmentTree, WaveletTree, LinkCutTree and Treap, but check each file by brute force
+first: `cpp/structures/sparse-segment-tree.cpp` loses a point added exactly at a node's midpoint (add(500, 1) on [0, 1000], then
+sum(500, 500) = 0; Python port of its control flow, 247 of 2,000 random one-point cases wrong).
+Neither repo has a min + count tree, so R-LCTREE (lite-pick's note) has no layout to borrow here.
+
+## 19. Knuth reading list intake (2026-12-14) -- a second source for 18.5, and a way to count heap work
+
+Source: a list of 48 Knuth titles, checked against this package by the maintainer's Learning session. Read: The Art of
+Computer Programming, Volume 4A, pages 164-167 and answers 149-153 (the maintainer's PDF), and parts of GraphBase's
+`miles_span.w`. Ideas only, restated. Nothing was run or timed, not reviewed, not ruled.
+
+### 19.1 CartesianTree: the book covers the O(1) query of 18.5
+Algorithm V (pages 165-167) is the Schieber-Vishkin method that 18.5 found in codelibrary. What the book adds:
+- **A build without recursion** (answer 149): two walks over parent / child / sibling links, O(n) steps. 18.5 says a
+  port must not recurse, so start from this one.
+- **The range-minimum link** (exercise 150 and its answer): the answer to a range query is the nearest common ancestor
+  in the Cartesian tree. It breaks ties by comparing pairs (value, index), which gives the leftmost minimum, as 18.5
+  checked.
+- **A correctness argument** (answer 152), useful for the ADR.
+- The query reads four integer tables and needs "position of the highest 1", which is `31 - Math.clz32(x)` here.
+
+Still open, as in 18.5: speed, the rewrite of the D-CT5 comparison, and whether a consumer needs it.
+
+### 19.2 Heaps: count memory accesses, not only time
+The Stanford GraphBase (public domain, https://cs.stanford.edu/~knuth/sgb.html) has `miles_span`. It solves one
+spanning-tree problem with a binary heap and again with a Fibonacci heap, and counts "mems" (memory references). A
+count has no timing noise, so it can be a DETERMINISTIC claim.
+- Candidate: the same experiment on BinaryHeap, PairingHeap and FibonacciHeap, counting typed-array accesses in a
+  test-only wrapper (lite-loglogn's `test/Count.test.js` does this with a Proxy). It would support or correct the
+  README line that FibonacciHeap is often slower in practice.
+- If an arm has no decreaseKey, it must push duplicates and skip stale entries. Say so next to any number.
+
+### 19.3 Navigation pile -- a name to remember, not a proposal
+Page 167: a priority queue by Katajainen and Vitale (2003) that leaves the items in place and keeps small pointers
+above them, fewer than two bits per item on average. No consumer asks for it.
+
+## 20. Knuth TAOCP Vol. 3 intake (2026-12-14) -- two leads: Floyd's pop, and the EulerTourTree arc hash
+
+Source: Knuth, The Art of Computer Programming, Volume 3 (Sorting and Searching), 2nd edition, from a scan read through
+OCR by the lite-loglogn main session. Read: the parts of 5.2.3, 6.2.1, 6.2.3 and 6.4 that bear on our members, with
+some of their answers. Ideas only, restated. Not ruled.
+
+The counts below come from a PYTHON MODEL of the loops at ab448e0 (1.6.3), one run each, untimed. The shipped classes
+were not run: the quiet lock was held. Scripts and output: `.handoff/research/knuth-v3/` (local, not in git).
+
+### 20.1 LEAD: pop without comparing the moved key on the way down (5.2.3, exercise 18, credited to Floyd)
+`_siftDownAt` compares the moved key at every level. That key was a leaf, so it nearly always sinks again. Floyd's form
+moves the hole straight to a leaf, then climbs back: the book reports no climb at all in about 84% of cases.
+
+| Model, n = 100 / 1,000 / 20,000     | BinaryHeap compares | QuadHeap compares |
+|-------------------------------------|---------------------|-------------------|
+| random keys, drain                  | 0.64 / 0.58 / 0.55  | 0.85 / 0.82 / 0.79 |
+| pop then push, exponential step     | 0.61 / 0.59 / 0.57  | 0.83 / 0.81 / 0.80 |
+| pop then push, small step           | 0.78 / 0.77 / 0.72  | 0.90 / 0.88 / 0.86 |
+| 8 distinct keys, drain              | 0.67 / 0.64 / 0.62  | 0.93 / 0.91 / 0.92 |
+| all keys equal, drain               | 2.90 / 4.49 / 6.68  | 2.40 / 3.66 / 5.23 |
+
+(Compares per pop, Floyd / shipped; below 1 is fewer. Here the climb stops at an equal key.)
+
+- **An exact parity gate is possible.** If the climb goes on through equal keys (`key <= parent`), the heap array after
+  every pop is identical to the shipped one: 0 differences in about 43,000 pops for each of 5 key ranges and both
+  arities. A climb that stops at equal keys gives another array, so equal keys could pop in another order.
+  `remove(id)` uses the same helper: there the climb must stop at the start slot, not at the root.
+- **Costs.** More slot writes: up to 1.09x on random keys and 1.50x on the small-step load, and each write touches
+  three arrays. Equal keys are the bad case: the shipped loop stops at once, Floyd's goes to the bottom. With the
+  exact-parity climb, all-equal keys took 6.1x the compares and 13x the writes (BinaryHeap, n < 400); with 8 distinct
+  keys compares were 0.72x and writes 1.32x.
+- **It may not be faster here.** The compare it removes almost always goes the same way, so the CPU should predict it
+  well (reasoning, not measured). Only a timed A/B decides, and equal keys must be one of its cells.
+- Exercise 28's answer applies the same idea to ternary heaps.
+
+### 20.2 LEAD: `EulerTourTree._arcHash` clusters on long paths
+Equations (22) and (23), page 528: linear probing at load 0.5 should average 1.5 probes for a successful search and 2.5
+for an unsuccessful one. `_arcFind` is linear probing at load 0.5 or less. Model, capacity V a power of two (load 0.5),
+vertices numbered along the path, mean probes to insert each arc (= the mean successful search):
+
+| Vertices V | path, shipped | path, fmix32 as the last step | random tree, shipped |
+|------------|---------------|-------------------------------|----------------------|
+| 2^10       | 1.47          | 1.51                          | 1.57                 |
+| 2^14       | 1.52          | 1.52                          | 1.50                 |
+| 2^16       | 1.63          | 1.51                          | 1.50                 |
+| 2^18       | 1.74          | 1.49                          | 1.50                 |
+| 2^20       | 1.91          | 1.50                          | 1.50                 |
+| 2^22       | 2.20          | 1.51                          | not run              |
+| 2^24       | 2.65          | 1.57                          | not run              |
+
+- Comb-shaped trees read the same as paths. A star reads 1.59 at 2^20. Random and binary trees stay near 1.5.
+- Results stay correct and the cost is small at common sizes, but it grew at every size tried, so "O(1) expected" is
+  not shown for this input. (The fmix32 column also reads 1.57 at 2^24; not looked into.) The cause is not worked
+  out. The capacity limit is 2^28.
+- ROADMAP's deep-shape test uses a 2^20-vertex path, the very shape that shows it.
+- Next step: count probes on the shipped class. Then try a stronger last step. `_arcHash` has a bytecode gate
+  (`_arcHash=77`) and must keep returning a Smi.
+
+### 20.3 Checked against the book, no change
+- **`_arcRemove` is Algorithm R of section 6.4** (pages 533-534), mirrored because we probe upward. The "Knuth 6.4R"
+  comment is right. Exercise 22: the table ends up as if the deleted key had never been inserted.
+- **Equal keys in a heap** (page 151): no first-in or last-in order is guaranteed without a serial number in the key.
+- **Treap against splay tree** (page 478): in some convex hull experiments of Knuth's own (1992) treaps did
+  consistently better; the page does not name the measure. Citable as his result, not as a measurement of ours.
+
+## 21. Knuth TAOCP Vol. 3 intake, part 2 (2026-12-14) -- B-tree notes for C1, and two notes on existing rulings
+
+Source: the same scan of Volume 3, 2nd edition (1998), read through OCR by the lite-logn main session: section 6.2.4
+(not covered by section 20), 6.2.1 and the answers to 5.2.3 and 6.2.1. Ideas only, restated. Not ruled. Nothing here
+was run or timed; lines marked DERIVED are our own arithmetic, not the book's.
+
+### 21.1 C1 BPlusTree: design inputs from section 6.2.4
+"Order m" below is Knuth's: at most m children, so at most m - 1 keys per node.
+
+- **In-node search** (page 483): sequential when a node is small, binary when it is large. With B <= 16 (ROADMAP
+  section 11) the linear arm of 18.3 is the one to expect, but both arms stay in the plan.
+- **Keys in the leaves, leaves linked in order** (page 486) is the variant C1 plans.
+- **Splits are rare**: fewer than 1 / (ceil(m/2) - 1) per insertion on average while building by insertion (page 486).
+  The worst single insertion still splits every level, so the max-single-op disclosure stands.
+- **Average fill on random insertions is about ln 2 = 69.3%** (Yao, page 489).
+- **Do not size the fixed pool by that average.** DERIVED: the half-full minimum is the bound that holds for any
+  input, so a capacity promise needs about N / ceil(B/2) leaves plus the branch levels above them.
+- **Ascending keys are the bad case for plain splits**: each split leaves a half-full node that is never filled again.
+  The answer to exercise 3 (order 101) gives the key that first adds the same new level: the 265,301st with plain
+  splits, the 1,030,301st when a full node first passes keys to a sibling.
+- **Passing keys to a sibling before splitting** (pages 487-489) raised fill from 67% to 87% in one experiment (order
+  121, 5,000 random keys). Splitting two full siblings into three nodes keeps every node about two-thirds full, at the
+  price of slower insertion.
+- **For the ADR's fill policy**, three arms: plain split; pass to a sibling, then split; a special case for appends at
+  the right edge (ours, not from these pages). Ascending insertion must be one of the test loads.
+
+### 21.2 Interval heap: evidence for the MinMaxHeap D7 lead, no change to D-M2
+ADR 0009 D-M2 and LEDGER law 11 DEFER the interval heap as a separate member. Nothing here reopens that. The answer to
+exercise 5.2.3-31 (page 645) gives the same structure: two elements per node, the lows forming a min-heap and the highs
+a max-heap. It credits J. Edighoffer (1981), then van Leeuwen and Wood (1993), who named it.
+
+- DERIVED: a pop costs about 3 compares per level (the two children, the moved key, the pair inside the node), so about
+  3 log2 n, against 3.5 log2 n for the shipped sift (TRIAGE D7). Floyd's idea (20.1) would take the moved-key compare
+  out of both.
+- So it offers little over the bottom-up arm already listed in D7. It is worth at most a compare-count row in that
+  burst.
+
+### 21.3 Binary search: what bears on Q-E14 and C2
+- **`SortedArray._lb` already has Bottenbruch's form** (1962, page 422): no equality test inside the loop, one at the
+  end. His keeps the last key <= K, ours the first key >= K. No change to make.
+- **Shar's search** (1971, page 416) needs no bounds test and no table: the first compare is at the largest power of two
+  <= N, then the index is re-based once and the steps halve. LiteBisect has measured its own variant (`bl5_shar`, its
+  ROADMAP; PRELIMINARY, one M4 Pro, harness not reviewed): 0.862-0.902x of its kernel at n = 4..4,096, but 1.277-1.479x
+  (slower) at n >= 64K when n is not a power of two. For Q-E14 it is an arm for small n only.
+- **Exercise 24 is the layout C2 declined** (children of i at 2i and 2i + 1). Its answer rates it faster than his
+  table-driven uniform search on MIX, a model machine with no cache. Our loss was at 4e6 and 1e7 keys, so this is NOT
+  new evidence, and C2 stays declined.
+- **Interpolation search** (pages 419-420) takes about lg lg N steps on random keys, but the book doubts it pays below
+  about 65,536 keys, or on keys that are not spread evenly. Q-E14's branchless read loses at large n, so this is the one
+  other idea for that range. Its worst case is not logarithmic, so a member that promises O(log n) would need a cap on
+  the steps. A note, not a lead.
