@@ -1778,10 +1778,12 @@ the C2 burst asked about the layout at n >= 1e6, not this.
 Float32Array, Uint32Array, Uint16Array and Int32Array, each called as `(a, lo, hi, x)` on a sub-range:
 lowerBound / upperBound in a branchless and a branchy form, lowerBoundHint (gallops from the previous
 answer; coherent query streams only), segment (upper - 1), nearest (tie -> lower index), and cold
-assertRange / assertSorted. Status: 1.0.0 NOT released yet (its P3: the STATISTICAL A/B and a week of
-green nightly CI come first). Inventory and plan: ../LiteBisect/ROADMAP.md sections 2 and 8 (P2 adoption).
+assertRange / assertSorted. Status (updated 2026-12-15): RELEASED, 1.0.0 on 2026-11-23 and 1.1.0 on
+2026-11-24, both on npm per its ROADMAP sections 5h and 8a (the registry was not queried for this note).
+Inventory and plan: ../LiteBisect/ROADMAP.md sections 2 and 8 (P2 adoption).
 
-Sites here (LiteBisect inventory 2026-11-10; line numbers re-checked 2026-11-12):
+Sites here (LiteBisect inventory 2026-11-10; line numbers re-checked 2026-11-12 and since moved;
+MergeSortTree's current ones are in its findings below):
 - SortedArray._lb (LogN.js:6499, loop 6502): lower bound on a Float64Array; FEEDS copyWithin (insert /
   delete); 8 callers. Fit: lowerBoundBranchyF64 (a write-feeding site stays branchy).
 - MergeSortTree (LogN.js:7538 upper, 7558 lower): Float64Array runs, read-only. Fit:
@@ -1790,17 +1792,53 @@ Sites here (LiteBisect inventory 2026-11-10; line numbers re-checked 2026-11-12)
   Fit: the branchless F64 pair (exact = lower bound, then one compare).
 - Not candidates: WaveletTree `_select1` / `_select0` (LogN.js:7928 / 7946) are predicate searches over
   rank, with no array to search.
-- Doc finding for the next LogN doc pass: LogN.js:7528 calls MergeSortTree's search a "Branch-free
-  lower-bound"; the loop is branchy and counts `<= x` (an upper bound). A one-line wording fix.
+- Doc finding for the next LogN doc pass: LogN.js calls MergeSortTree's search "branch-free" at :7417,
+  :7516 and :7589 (lines of 2026-12-15); the loop is branchy, and `_lb` counts `<= x` (an upper bound).
+  A wording fix at the three sites.
 - Priority: FIRST in LiteBisect's P2 order. The large static WaveletTree / MergeSortTree arrays are also
   the trigger for LiteBisect R-13 (a read-only LUT index) and touch this ROADMAP's section 11
   (cache-conscious track).
 
 Rules if this is ever picked up:
 - Adoption is this package's own reviewed change, with its own A/B that times the consumer, not the
-  search alone (LiteBisect LEDGER law 1). Start only after lite-bisect 1.0 is on npm.
+  search alone (LiteBisect LEDGER law 1). Start only after lite-bisect 1.0 is on npm (met, see Status).
 - Suite law: zero runtime deps. Using lite-bisect at runtime needs a maintainer decision first
   (peerDependency, or a copied kernel pinned by sha); ask before adding it.
 - A site whose result feeds a write (splice / copyWithin) stays branchy unless measured: LiteBisect's
   P3 A/B read branchless SLOWER there (PRELIMINARY: one Apple M4 Pro, claims review pending).
 - LiteBisect's speed evidence covers n <= 65,536 Float64 (powers of two); larger arrays are unmeasured.
+
+### MergeSortTree findings (2026-12-15; read from source and ledgers, nothing run; still a LEAD, not scheduled)
+
+MergeSortTree is the suggested first adoption site: its walk ends in a search of a sorted Float64Array
+run at each of the O(log n) canonical nodes, and the result is only added up, never fed to a write.
+
+- **Sites (LogN.js at 1.6.3).** `_rec` (:7579) calls `_lb` (:7596, counts `<= x`) or `_lt` (:7616, counts
+  `< x`). `countLE` does one descent, `rangeCount` two.
+- **Mapping.** `_lb(s, e, x)` = `upperBoundBranchlessF64(T, s, e, x) - s`; `_lt(s, e, x)` =
+  `lowerBoundBranchlessF64(T, s, e, x) - s`. The names cross: this `_lb` is an UPPER bound. Both kernels
+  return `lo` on an empty range; `_rec` never passes one.
+- **Evidence, search alone.** Branchless / branchy, read-only, uniform queries: 0.330 / 0.328 / 0.347 /
+  0.469 at n = 16 / 256 / 4,096 / 65,536 (LiteBisect LEDGER C10; PRELIMINARY, one Apple M4 Pro). Hosted
+  runs agree in direction: 0.326..0.431 on x86, 0.372..0.547 on an arm64 VM (C11; REPORTED, one run per OS).
+- **Not known: the gain per query.** The descent is unchanged and many canonical runs are short, so expect
+  less than the ratios above. Above 65,536 it may reverse: a branchless search over SortedArray's column
+  read 1.34x / 1.40x SLOWER than `get` at 4e6 / 1e7 (RESEARCH 17.2, PRELIMINARY).
+- **What the A/B must cover.** Whole `countLE` and `rangeCount` calls, not the kernel; short and long index
+  ranges; run lengths that are not powers of two; an n above 65,536; a parity check against the frozen
+  build, with duplicates, +-0 and +-Infinity thresholds.
+- **Never time a short cycle of queries.** Repeated inputs flatter the branchy side, the one to be replaced.
+  Here, `SortedArray.get` at n = 4096 read 10.9 ns on 1,024 cycled targets against 62.5 ns on fresh keys,
+  while the branchless kernels barely moved (RESEARCH 17.2, PRELIMINARY). In LiteStatsMath, the shipped
+  select at n = 4096 went from 16.8 us on one repeated window to 46.2 us over 256 (its
+  research/adaptive-select.md, REPORTED). Likely cause in both: the branch predictor learns the cycle (no
+  counter data). Rule: rotate at least 256 distinct query sets of at least 1,024 queries each, from a
+  seeded integer PRNG. 256 is a floor, not shown to be enough: also run twice as many sets, and if the
+  ratio moves by more than the A/A spread, add sets. Report read counts beside the times.
+- **Allocation risk.** A fractional `x` passed across a call V8 does not inline is boxed, 16 B each
+  (LiteBisect LEDGER C2), and extra callee bytes can push a caller over the inlining budget (I2). The
+  torture lane must use fractional thresholds.
+- **Hinted kernels do not fit as they are.** Each canonical node searches a different run, so the previous
+  answer is not a hint for the next one.
+- **Open decision (maintainer).** lite-bisect as a peerDependency, or a copied kernel pinned by sha. Not
+  asked yet; no planner pass before it is ruled.
