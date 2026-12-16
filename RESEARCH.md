@@ -1312,15 +1312,16 @@ a max-heap. It credits J. Edighoffer (1981), then van Leeuwen and Wood (1993), w
   other idea for that range. Its worst case is not logarithmic, so a member that promises O(log n) would need a cap on
   the steps. A note, not a lead.
 
-## 22. Balanced-tree reading intake (2026-12-16) -- NOT RULED: four candidates for Treap / Scapegoat, two notes
+## 22. Balanced-tree reading intake (2026-12-16) -- NOT RULED: six candidates for the ordered maps, one defect
 
 Sources read: nearly all of Rudi Theunissen, "Exploring binary search trees" (https://rtheunissen.github.io/bst/;
 Go-like code, so its timings do not transfer); all of Ben Pfaff, "Performance Analysis of BSTs in System Software"
 (2004), and of R. E. Tarjan, "Amortized Computational Complexity" (1985). Read in part: Pat Morin, "Open Data
 Structures" (pseudocode edition; below ODS): 7.2-7.3, 8.1-8.2, 9.3-9.4, 14.2.4-14.3. Ideas only, restated.
 
-**Not ruled and not reviewed. No shipped class was run and nothing was timed.** MODEL marks a PYTHON MODEL of the 1.6.3
-loops, one run each, untimed: `.handoff/research/bst-intake/` (local, not in git). Line numbers are `LogN.js` at 1.6.3.
+**Not ruled and not reviewed. Nothing was timed, and only 22.10 ran the shipped classes.** MODEL marks a PYTHON
+MODEL of the 1.6.3 loops, one run each, untimed. Scripts and output: `.handoff/research/bst-intake/` (local, not in
+git). Line numbers are `LogN.js` at 1.6.3.
 
 | # | Candidate | Same tree as 1.6.3? | State |
 |---|---|---|---|
@@ -1328,6 +1329,8 @@ loops, one run each, untimed: `.handoff/research/bst-intake/` (local, not in git
 | 2 | Treap `set` / `delete` without recursion | yes, every link and size | needs a ruling: ADR 0007 refused a related form |
 | 3 | Scapegoat: rebuild the scapegoat nearest the ROOT | no | needs a ruling: larger single rebuilds |
 | 4 | Scapegoat `delete`: replace from the LARGER side | no | open |
+| 5 | `rangeIter` with a path stack (22.8) | yes, read only | needs a ruling: one small stack per iterator |
+| 6 | Bulk build from sorted keys (22.9) | new API | needs a research burst |
 
 ### 22.1 Candidate 1 (first): `S[t] + 1` / `S[t] - 1` on the unwind
 `S[t] = S[L[t]] + S[R[t]] + 1` reads the size of the sibling subtree at every level. Every caller checks membership
@@ -1411,3 +1414,52 @@ Not a new idea here: the row exists as BB[alpha]. What the reading adds:
   (they differ at h = 3, n = 3), and only for alpha = 1 / sqrt(2). Ours is exact for any alpha.
 - **Writing the key into slot 0** so that `get` needs no NIL test: a read would then write, on columns that Treap
   `split` views share.
+
+### 22.8 Candidate 5: `rangeIter` with a path stack (Treap, Scapegoat)
+Added the same day, after reading https://github.com/jserv/rbtree (C, MIT): `rbtree.c` in full, its tests and benchmarks
+only skimmed. Its iterator keeps the path from the root. Ours calls `successor` for each key, a new descent from the
+root every time: O(k log n), as the README says. With a path stack it is O(log n + k).
+
+MODEL, 100,000 keys, 200 random ranges, average nodes read per range, shipped -> stack:
+
+| Keys in range | Perfectly balanced tree | Treap |
+|---|---|---|
+| 10 | 184 -> 27 | 261 -> 34 |
+| 100 | 1,686 -> 117 | 2,405 -> 124 |
+| 1,000 | 16,706 -> 1,017 | 24,096 -> 1,024 |
+
+- **No API change.** The version stamp already forbids changes during the walk, so a saved path cannot go stale, once
+  the check is in the right place (22.10).
+- **Needs a ruling:** the JSDoc avoids a scratch stack on purpose. Each iterator would own one, because two can be live
+  at once. A generator object is already allocated per call.
+- **Not SplayTree:** its depth can be O(n), and so would the stack.
+- Saves far more than candidate 1, but only for range scans.
+
+### 22.9 Candidate 6: bulk build from sorted keys (Treap, Scapegoat, SkipList, SplayTree)
+`SortedArray`, `BinaryHeap`, `QuadHeap` and `MinMaxHeap` have a static `build`; these four do not. New public API, so a
+research burst comes first.
+- **Scapegoat** already has the core step, `_buildBalanced`, which needs the slots in key order.
+- **Treap:** one linear pass over sorted keys with a stack. MODEL: the same tree as one-by-one inserts in all 200 tests
+  (1 to 200 keys, the same priority for each key).
+- **Trap, from the same library:** its batch build promises a perfectly balanced tree in O(n) after sorting. The code
+  builds only the largest full tree that fits and inserts the rest one by one: 489 of 1,000 nodes, 1,023 of 2,046.
+
+### 22.10 DEFECT (1.6.3): `rangeIter` can stop silently after a change (SkipList, Treap, Scapegoat)
+The README says a mutation during iteration throws. These three test "is there a next key in range?" BEFORE they
+compare the version (`while` at 1766, 2168, 2797). If the change removes every remaining key, the loop ends first and
+the caller gets a short result with no error. SplayTree and SortedArray check the version first; SplayTree's comment
+names this very trap.
+
+Reproduced on the shipped classes at 1.6.3, in macOS JavaScriptCore (the quiet lock was held, so not on Node). Keys 0
+to 9, `rangeIter(0, 9)`, change made after key 2:
+
+| Change | SkipList | Treap | Scapegoat | SplayTree, SortedArray |
+|---|---|---|---|---|
+| `clear()` | throws | SILENT, 3 keys | SILENT, 3 keys | throw |
+| delete keys 3 to 9 | SILENT, 3 keys | SILENT, 3 keys | SILENT, 3 keys | throw |
+| insert inside the range | throws | throws | throws | throw |
+
+- **Fix:** the SplayTree loop: check the version unconditionally on resume, then test for the end.
+- **Why the tests miss it:** their changes always leave a later key in range. Add the first two rows as cases.
+- **Behaviour change:** a change made after the LAST key was yielded would also throw, as it already does in SplayTree
+  and SortedArray. Say so in the CHANGELOG.
