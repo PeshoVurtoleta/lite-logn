@@ -1311,3 +1311,103 @@ a max-heap. It credits J. Edighoffer (1981), then van Leeuwen and Wood (1993), w
   about 65,536 keys, or on keys that are not spread evenly. Q-E14's branchless read loses at large n, so this is the one
   other idea for that range. Its worst case is not logarithmic, so a member that promises O(log n) would need a cap on
   the steps. A note, not a lead.
+
+## 22. Balanced-tree reading intake (2026-12-16) -- NOT RULED: four candidates for Treap / Scapegoat, two notes
+
+Sources read: nearly all of Rudi Theunissen, "Exploring binary search trees" (https://rtheunissen.github.io/bst/;
+Go-like code, so its timings do not transfer); all of Ben Pfaff, "Performance Analysis of BSTs in System Software"
+(2004), and of R. E. Tarjan, "Amortized Computational Complexity" (1985). Read in part: Pat Morin, "Open Data
+Structures" (pseudocode edition; below ODS): 7.2-7.3, 8.1-8.2, 9.3-9.4, 14.2.4-14.3. Ideas only, restated.
+
+**Not ruled and not reviewed. No shipped class was run and nothing was timed.** MODEL marks a PYTHON MODEL of the 1.6.3
+loops, one run each, untimed: `.handoff/research/bst-intake/` (local, not in git). Line numbers are `LogN.js` at 1.6.3.
+
+| # | Candidate | Same tree as 1.6.3? | State |
+|---|---|---|---|
+| 1 | Step `_size` by one instead of recomputing it | yes, every cell | FIRST: smallest change, no API, no shape change |
+| 2 | Treap `set` / `delete` without recursion | yes, every link and size | needs a ruling: ADR 0007 refused a related form |
+| 3 | Scapegoat: rebuild the scapegoat nearest the ROOT | no | needs a ruling: larger single rebuilds |
+| 4 | Scapegoat `delete`: replace from the LARGER side | no | open |
+
+### 22.1 Candidate 1 (first): `S[t] + 1` / `S[t] - 1` on the unwind
+`S[t] = S[L[t]] + S[R[t]] + 1` reads the size of the sibling subtree at every level. Every caller checks membership
+first, so the recursion always adds or removes exactly one node, and the new size is the old one plus or minus 1.
+- **Sites:** Treap `_insert` (2327, 2331) and `_delete` (2344, 2349); Scapegoat `_delete` (2895, 2900, 2912) and
+  `_deleteMin` (2921). Scapegoat `set` already does `S[stk[i]]++`.
+- **Not these:** `_rotR` / `_rotL`, `_merge`, `_split`, `_buildBalanced`. There the size changes by more than one.
+- MODEL: 24,000 Treap steps with forced priority ties: every key, priority, size and depth equal to the recompute form.
+  The Scapegoat delete model steps its sizes the same way, and its final trees pass a full size check.
+- **Gate:** column-by-column parity with the frozen 1.6.3 build, plus a mutant that skips one step.
+- **Open:** whether it is measurably faster. It saves one sibling read per level; the rest of the path is unchanged.
+
+### 22.2 Candidate 2: Treap `set` / `delete` top-down, no recursion and no parent stack
+Walk down while the node's priority is higher than the new one, adding 1 to each size. At the first lower node, split
+that subtree by the key and hang the two parts under the new node. Delete walks down, then merges the two children in
+place. MODEL: the same 24,000 steps, the same tree after each one.
+- **Why ADR 0007 may be reopened:** it refused a parent stack and a depth cap, because both add work that almost never
+  pays. This form has neither, and it removes the disclosed O(n) worst-case recursion depth.
+- **Cost:** the split part needs a second walk to repair its sizes. ODS exercise 7.5 puts the expected number of
+  rotations per update at O(1), so that part is short on average.
+- The same steps would cover the public `split` and `merge` (not modelled). EulerTourTree already has iterative ones,
+  but over a preallocated stack.
+
+### 22.3 Candidate 3: Scapegoat, the scapegoat nearest the root
+`set` (2655) takes the LOWEST unbalanced ancestor. Theunissen reports that Overmars suggested the highest, and that
+Galperin and Rivest found it performed better. MODEL, alpha = 2/3, n = 20,000 inserts, shipped rule -> highest:
+
+| Keys | Rebuilds | Nodes rebuilt per insert | Largest rebuild | Average nodes per search |
+|---|---|---|---|---|
+| ascending | 10,946 -> 2,558 | 17.82 -> 17.91 | 13,328 -> 19,761 | 17.93 -> 13.37 |
+| random | 249 -> 6 | 0.09 -> 0.11 | 52 -> 1,533 | 17.34 -> 14.98 |
+| 64 sorted runs | 476 -> 79 | 0.23 -> 0.27 | 144 -> 680 | 17.82 -> 15.01 |
+
+So searches visit 14-25% fewer nodes for 1-27% more rebuild work, which is small except on ascending keys. But the
+largest single rebuild grows, most of all on random keys. The spike is already disclosed as O(n); this makes it more
+visible. The height bound held for both rules in 40 small mixed runs (500 steps each), which is evidence, not a proof.
+
+### 22.4 Candidate 4: Scapegoat `delete`, take the replacement from the larger side
+`_delete` (2909) always takes the successor. Theunissen measured the larger-side rule at the lowest average path length
+of the strategies tried (1,000 nodes, 1e9 random updates, a tree with no balancing). MODEL, 1,000 nodes, 200,000 random
+delete + insert pairs, average nodes per search:
+
+| | successor (shipped) | larger side |
+|---|---|---|
+| lowest scapegoat (shipped) | 10.43 | 9.78 |
+| nearest the root (22.3) | 9.91 | 9.48 |
+
+It needs a `_deleteMax` twin. Candidates 3 and 4 change the tree, so their parity check is on answers, not on columns.
+
+### 22.5 Note: the WeightBalanced lead (section 4, Tier 3; ROADMAP "Queued -- Tier 3")
+Not a new idea here: the row exists as BB[alpha]. What the reading adds:
+- **A simpler rule to start from.** Logarithmic balance: the floor(log2) of the two weights (size + 1) may differ by at
+  most 1. No alpha and no multiply. `floor(log2 x) >= floor(log2 y)` is `x >= (~x & y)`; checked for all pairs below
+  1,200 (Python). The thesis ends up preferring this family.
+- **The gap it would fill:** no ordered map here has a WORST-CASE O(log n) update. Treap and SkipList are expected,
+  Scapegoat and SplayTree amortized, SortedArray O(n).
+- **LEDGER 8** refused red-black / AVL for their own sake. This balances on the `_size` column that rank / select
+  already need, so it adds no column. ADR 0008's reason for no split / merge (O(n) rebuilds) is about Scapegoat; a tree
+  that balances by rotations would have to be judged on its own.
+- **Trap:** a weight reaches 2^31 at the family's maximum capacity, where `>>` and `&` turn negative. Cap the capacity
+  or use `>>>` / `Math.clz32`.
+- **Its rival is C1 BPlusTree**, also worst-case. Decide C1 first. A new class needs a research burst.
+
+### 22.6 Note: published sources for 21.1's split / merge thrashing
+21.1 DERIVED that a branch node with 17 children at most and 9 at least can cascade again and again, and that maximum >=
+2 x minimum removes it. Both sources agree:
+- Tarjan (page 310), citing Maier and Salveter, and Huddleston and Mehlhorn: with minimum a <= b / 2, m mixed inserts
+  and deletes in an n-node tree cost O(n + m) rebalancing in total. The search is not included (page 312).
+- ODS Lemma 14.1: with B - 1 to 2B - 1 keys per node, m updates from an empty tree cause at most 3m / 2 splits, merges
+  and borrows. That can be counted, so it can be a DETERMINISTIC gate for C1.
+- ODS exercise 14.6: a wider range, B to 3B children with earlier merging, brings the total down to O(m / B). One more
+  arm for the fill policy, paid for with emptier nodes.
+
+### 22.7 Read and not proposed
+- **Red-black / AVL:** nothing here argues against section 4. Amani, Lai and Tarjan (arXiv 1506.03528) show that AVL can
+  cost Theta(log n) rotations per update, amortized, under mixed inserts and deletes.
+- **Dropping Scapegoat's delete rebuild:** `get` would lose its worst-case bound in n.
+- **Storing the left subtree's size instead of the whole size:** the thesis gains from it when a node's fields share a
+  cache line. Ours are separate columns, so the gain does not carry over as stated. Unmeasured.
+- **The thesis's integer depth test** `n < 1 << ((h + 1) >> 1)`: it matches h > 2 * floor(log2 n), not h > 2 * log2 n
+  (they differ at h = 3, n = 3), and only for alpha = 1 / sqrt(2). Ours is exact for any alpha.
+- **Writing the key into slot 0** so that `get` needs no NIL test: a read would then write, on columns that Treap
+  `split` views share.
