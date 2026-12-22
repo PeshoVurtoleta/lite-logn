@@ -1764,10 +1764,10 @@ export class SkipList {
         }
         slot = next[slot]; // first slot with key >= lo
         while (slot !== 0 && K[slot] <= hi) {
-            if (this._version !== ver) {
+            yield K[slot];
+            if (this._version !== ver) { // on every resume, before the advance (RESEARCH 22.10)
                 throw new Error('[lite-logn] SkipList mutated during iteration');
             }
-            yield K[slot];
             slot = next[slot]; // level-0 next (base 0)
         }
     }
@@ -2166,10 +2166,10 @@ export class Treap {
         const ver = this._version;
         let cur = this._ceil(lo); // smallest key >= lo, or undefined
         while (cur !== undefined && cur <= hi) {
-            if (this._version !== ver) {
+            yield cur;
+            if (this._version !== ver) { // on every resume, before the advance (RESEARCH 22.10)
                 throw new Error('[lite-logn] Treap mutated during iteration');
             }
-            yield cur;
             cur = this.successor(cur);
         }
     }
@@ -2795,10 +2795,10 @@ export class Scapegoat {
         const ver = this._version;
         let cur = this._ceil(lo); // smallest key >= lo, or undefined
         while (cur !== undefined && cur <= hi) {
-            if (this._version !== ver) {
+            yield cur;
+            if (this._version !== ver) { // on every resume, before the advance (RESEARCH 22.10)
                 throw new Error('[lite-logn] Scapegoat mutated during iteration');
             }
-            yield cur;
             cur = this.successor(cur);
         }
     }

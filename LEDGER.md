@@ -8,9 +8,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75 and #76 (end of B) were added after the first pass.
-A new entry takes the next free number (#77 on) and is placed at the end of its section; existing
-numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76 and #77 (end of B) were added after the first
+pass. A new entry takes the next free number (#78 on) and is placed at the end of its section;
+existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -494,6 +494,38 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: .handoff/evidence/u2/ (gates.log, parity.log, kinds-r2-*.log, kinds-r3-*.log,
     revert/, bytecode.log, inline.log); .handoff/TRIAGE-neon.md row X2; .handoff/PLAN-u2.md;
     test/BinomialHeapPushUnion.test.mjs.*
+
+77. **`rangeIter` checked the stamp only while a key remained: an emptying change ended it silently.**
+    SkipList, Treap and Scapegoat `*_rangeGen` tested "is there a next key in range?" before they
+    compared `_version`. A change that removed every remaining key (delete of the rest; `clear()` on
+    Treap and Scapegoat -- SkipList's `clear()` resets only the head links, so its stale chain
+    reached the check and threw) made the loop test false first, so the generator returned `done`
+    and the caller got a short result; a change after the last key also ended with no error.
+    SplayTree and SortedArray already checked before the end test (SplayTree's comment named this
+    trap). Found by reading, not by a test: RESEARCH 22.10 (2026-12-16), reproduced on the shipped
+    1.6.3 classes in macOS JavaScriptCore. Fix: the `yield` moved to the top of each `while` body,
+    so every resume checks the stamp before it reads the structure or tests the end (one moved
+    line per class, plus a comment on the check; the throw text is unchanged). 14 of the 18 change
+    cases on the three classes (keys 0 to 9, `rangeIter(0, 9)`) were silent in 1.6.3.
+    Gates: DETERMINISTIC, `test/RangeIterInvalidation.test.mjs` (166 tests): 30 change cells on all
+    five maps (spec constants), 3000 parity windows per build against an independent sorted-array
+    oracle, the 14 frozen silent cells pinned, and an instance spy on `successor` (Treap,
+    Scapegoat: no read of the tree after a change). Revert check: 1.6.3's `LogN.js` gives 150
+    pass / 16 fail, exactly the 14 silent cells and the 2 spy tests. Touched set 563 / 563;
+    torture rc 0, 0 B/op, major 0. Review r1 rejected one literal item (the absent-commit skip
+    could not fire: `git show <sha>:LogN.js` in a shallow clone says "exists on disk, but not
+    in"; now `git cat-file -e` first, as BinaryHeapPin does); r2 approved.
+    Lesson: every older SkipList / Treap / Scapegoat invalidation test left a later key in range,
+    so the loop test never went false before the check. A fail-closed check placed behind an
+    exhaustion test is open exactly on the changes that exhaust: test the change that empties the
+    rest, and the change after the last item.
+    Limits (law 8): a change made before the first `next()` is not detected (the stamp is taken at
+    the first `next()`), in all five classes; pinned unchanged, open for the maintainer.
+    SplayTree's `_rangeGen` still advances (`_succNode`, a pure read) before its check; nothing
+    gates that.
+    *Source: RESEARCH.md 22.10; .handoff/research/bst-intake/{iter.js,iter-out.txt};
+    .handoff/PLAN-rif.md; .handoff/evidence/rif/ (run-r1-*.log, run-r2-*.log, revert-head.txt);
+    test/RangeIterInvalidation.test.mjs.*
 
 ---
 

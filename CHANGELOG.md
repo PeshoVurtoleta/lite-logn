@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `SkipList`, `Treap`, `Scapegoat`: `rangeIter` compared the version stamp only while a key was
+  left in the range. A change that removed every remaining key (deleting the rest of the range;
+  `clear()` on `Treap` and `Scapegoat`) ended the loop first, so the caller got a short result and
+  no error. The three generators now check the stamp on every resume, before they read the
+  structure or test for the end of the range. `SortedArray` already did; `SplayTree` already
+  checked before its end test (it advances first). Behaviour change: a change made after the LAST
+  key was yielded (a `set` or `delete` in the loop body on the last key) now throws
+  `[lite-logn] <Class> mutated during iteration` too, as it already did in `SplayTree` and
+  `SortedArray`. On keys 0 to 9 with `rangeIter(0, 9)`, 14 of the 18 change cases on these three
+  classes ended without an error in 1.6.3; all 18 throw now. An iteration with no change yields
+  the same keys as 1.6.3 (3000 windows). As before, a change made between `rangeIter()` and the
+  first `next()` is not detected in any of the five classes: the stamp is taken at the first
+  `next()`.
+
+### Testing
+
+- New `test/RangeIterInvalidation.test.mjs` (166 tests) with its child script
+  `test/tools/RangeIterRetentionChild.mjs`: the change cases on all five ordered maps (after key 2:
+  `clear`, delete of the rest, an insert; after the last key: a value update, a delete, an insert
+  outside the range), a spy that proves `Treap` and `Scapegoat` call no `successor` after a change,
+  unstarted iterators, `break` / `return()`, no false positive, window parity against a sorted
+  array on the live and the 1.6.3 build, the 1.6.3 build's exact silent cells, and generator
+  retention (lite-leak). On 1.6.3's `LogN.js`: 150 pass, 16 fail (the 14 silent cells and the 2
+  spy tests).
+
+### Docs
+
+- LEDGER new entry #77 (the `rangeIter` check order).
+
 ## [1.6.3] - 2026-12-11
 
 ### Fixed
