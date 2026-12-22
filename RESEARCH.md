@@ -1463,3 +1463,38 @@ to 9, `rangeIter(0, 9)`, change made after key 2:
 - **Why the tests miss it:** their changes always leave a later key in range. Add the first two rows as cases.
 - **Behaviour change:** a change made after the LAST key was yielded would also throw, as it already does in SplayTree
   and SortedArray. Say so in the CHANGELOG.
+
+### 22.11 Outside research on red-black / WAVL trees (neon, 2026-12-16): what to keep
+Source: `research/2026-12-16/neon/RBTree/` (local, ignored by git): two prototypes, 11 variants, a verifier and a
+benchmark. Both documents and the handle code were read. CHECKED marks what was re-run here, on the prototypes, in macOS
+JavaScriptCore (`.handoff/research/bst-intake/rbcheck.js`). Its benchmarks were not re-run: its timings are its own,
+PRELIMINARY, from a noisy host.
+
+| Its advice | Verdict |
+|---|---|
+| LEDGER 8 stands: no plain red-black / AVL tree | KEEP |
+| Ship C1 as a counted B+tree first | KEEP the priority, not "ship" |
+| Leave red-black / WAVL in `research/` | KEEP |
+| Promote one only if a consumer needs stable handles | KEEP the condition |
+| Then red-black for inlining, or WAVL for height | DROP the choice |
+
+**C1.** It is the next ordered map to research, after the boundary decision and with an ADR (ROADMAP section 11, LEDGER
+58). Counts per child stay an ADR choice (21.1). The earlier triage allows at most one of C1 and WeightBalanced.
+- CHECKED: the 2026-12-10 B+tree draft matched a reference map over 60,000 random operations.
+- Its lookup timings stop at 1,000,000 keys, so the claim that C1 solves the 4e6 cache cliff is untested.
+
+**DEFECT in both prototypes: a stale handle can delete the wrong entry.** CHECKED: insert key 10, delete it, insert key
+99. The free list gives 99 the same slot, so `deleteByHandle(old handle)` returns `true` and removes 99. A handle from
+before `clear()` reads the new entry in the same way. The guard only asks whether the slot is live, not whose it is,
+and its verifier has no such case. TRIAGE-neon P1-5 marked `HandleQuadHeap` DECLINE for the same fail-open class.
+
+**Why the choice is dropped**
+- "Half the worst-case height" is the sorted-insert case. CHECKED at 50,000 ascending keys: maximum 16 against 29, but
+  average depth 14.69 against 15.10, about 3%. With mixed inserts and deletes both are bounded by about 2 log2 n.
+- The inlining argument rests on one V8 version's 460-byte limit, and explains a 1-5% difference on a noisy host.
+
+**When to reopen.** A real consumer needs BOTH ordered neighbours and delete by handle, for example an order book or
+sweep-line geometry. Timers do not qualify: `BinaryHeap.remove(id)` covers them. Any such design must reject stale
+handles; red-black or WAVL is chosen then, by measurement.
+
+The 22.10 fix comes before all of this: it is a defect in released code.
