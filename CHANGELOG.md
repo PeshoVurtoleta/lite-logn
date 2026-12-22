@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-12-22
+
 ### Fixed
 
 - `SkipList`, `Treap`, `Scapegoat`: `rangeIter` compared the version stamp only while a key was
@@ -32,6 +34,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   array on the live and the 1.6.3 build, the 1.6.3 build's exact silent cells, and generator
   retention (lite-leak). On 1.6.3's `LogN.js`: 150 pass, 16 fail (the 14 silent cells and the 2
   spy tests).
+- `npm test` now runs 1327 tests (measured by the gate run of 2026-12-22 at commit 3d315f6,
+  1327 pass, 0 fail).
 
 ### Docs
 
@@ -1654,7 +1658,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...HEAD
+[1.6.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...v1.6.4
 [1.6.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.0...v1.6.1
