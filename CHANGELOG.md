@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Testing
+
+- New `test/RejectedOpSnapshot.test.mjs` (313 tests): each case rejects one operation and compares
+  every own field before and after with a table of the 18 doors that may write. It covers all 21
+  classes and reads the rejecting doors from the source: a new pair of method and throw helper
+  without a case fails. On the doors that splay or shorten an alias chain, a separate check
+  compares the contents with the test's own model (keys and values, edges and rooting, owners).
+  Planted writes prove that the comparison can fail, and 8 mutants of `LogN.js` all fail the file.
+- `npm test` is expected to run 1640 tests (1327 + 313).
+
+### Docs
+
+- LEDGER new entry #78: a rejected operation keeps its contents, not always its bytes. It names the
+  scratch slots (`Fenwick._acc`, `Fenwick2D._mag[1]`, `SkipList._update`, `Scapegoat._stack`) and
+  the doors of `SplayTree`, `LinkCutTree`, `PairingHeap` and `FibonacciHeap` that may reshape the
+  structure. Law 3 and #45 now point to it. No code change.
+
 ## [1.6.4] - 2026-12-22
 
 ### Fixed

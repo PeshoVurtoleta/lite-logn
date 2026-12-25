@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75, #76 and #77 (end of B) were added after the first
-pass. A new entry takes the next free number (#78 on) and is placed at the end of its section;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76 and #77 (end of B), #78 (end of D) were added
+after the first pass. A new entry takes the next free number (#79 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -31,7 +31,8 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
    to 30 bits beats `>>> 0`. *(#17, #18, #19, #20, #29, #30)*
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
-   a rejected op leaves byte-identical state. *(#10, #24, #25, #26, #47, #64, #71)*
+   a rejected op leaves byte-identical state, except the scratch slots and reshaping doors that #78
+   names. *(#10, #24, #25, #26, #47, #64, #71, #78)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -868,6 +869,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     The sum-bound sweep AT the bound stays finite, the 1e308 repros throw `[lite-logn]` and leave state
     unchanged, and `arena` and the PST ctor-NaN hang are tested in a SUBPROCESS (a fatal OOM or a hang
     cannot be asserted in-process).
+    Amended 2026-12-25 by #78: the named scratch slots and reshaping doors are the only exceptions.
     *Source: CHANGELOG 1.4.1 (F6, F7, F8, Testing); ROADMAP 8.5 test list.*
 
 46. **A gate must not pin a value that moves.**
@@ -955,6 +957,40 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: .handoff/evidence/hfix/review-r1/verdict.txt (item 4, B9) and review-r2/verdict.txt
     (item 3, M3, M4); .handoff/evidence/p13/qa/mutants.txt (M3, M4); test/HeapABFix.test.mjs (the
     E2E row, `argvRecordProblems`).*
+
+78. **A rejected op keeps its contents, not always its bytes: name the slots, and key them by door.**
+    #45 asked for a snapshot of every column, but some doors sit after a scratch write, a splay or a
+    path-halving step. Maintainer rulings (Q-N-D3): R1 (2026-12-12, extended 2026-12-25) scratch is not
+    state; R2 (2026-12-25) a rejected op may reshape if contents, sizes and edges are unchanged. The
+    whole list, 18 doors:
+    - Scratch, magnitude-budget door: `Fenwick.set` / `setFrom` (`_acc`); `Fenwick2D.update` / `set`
+      (`_mag[1]`). `_mag[0]` and the 1D `_mag[1]` stay byte-exact.
+    - Scratch, descent path: `SkipList.set` of a new key on a full pool and `delete` of an absent key
+      (`_update`); `Scapegoat.set` of a new key on a full pool (`_stack`).
+    - `SplayTree.set` of a new key on a full pool and `delete` of an absent key from a non-empty tree
+      (on an empty tree it is byte-exact): `_left`, `_right`, `_root`, `_hl`, `_hr`; `delete` also
+      bumps `_version` once, `set` does not.
+    - `LinkCutTree.link` (cycle), `cut` (tree root), `pathAggregate` (two trees): `_l`, `_r`, `_p`,
+      `_rev`, `_agg`, `_stk`. Edges, values and rooting are unchanged: the "no-op" of ADR 0021 D-LCT7
+      is about the forest, not the splay shape.
+    - `PairingHeap` / `FibonacciHeap` `decreaseKey` (wrong owner, wrong direction) and `remove` (wrong
+      owner), on an alias chain of two hops or more: `_alias` path halving; every id keeps its owner.
+    Every other door is byte-exact. A read miss is not a rejected op; a bad argument to a read is.
+    Measured before the gate was written: a discovery probe (254201 calls, 241841 of them threw, node
+    v26.8.2, untimed) found writes on exactly these 18 rejecting doors.
+    Gate (DETERMINISTIC, `npm test`): `test/RejectedOpSnapshot.test.mjs` diffs every own field by
+    reflection, reads the doors from the source (a method + builder pair with no case is red), keys
+    each exemption by door, keeps an oracle for each reshaping door, and turns a stale exemption red.
+    Lesson: an exemption belongs to a door, never to a field of a class; an oracle that calls the
+    structure can repair the damage it looks for, so it reads the raw columns first.
+    Limits (law 8): a second door line of the same builder, or a refusal spelled other than a throw or
+    `return false` / `undefined`, can enter with no case; module-level state is not seen; constructors,
+    static builders and a walk aborted by a mutation are out of scope; three throws that cannot be
+    reached have no test. Seven doors the public API cannot reach (`push` on a full `BinaryHeap`,
+    `QuadHeap`, `PairingHeap` or `FibonacciHeap`, and the three arena `meld` "share kind" throws) are
+    reached by editing private state first.
+    *Source: .handoff/TRIAGE-neon.md (D3, X1, Q-N-D3); .handoff/evidence/nd3/probe/probe-run4.log;
+    decisions/0010 (D-SP2, D-SP4); decisions/0021 (D-LCT7); test/RejectedOpSnapshot.test.mjs.*
 
 ---
 
