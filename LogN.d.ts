@@ -815,8 +815,9 @@ export class WaveletTree {
     /** Count of stored values in the VALUE-window [vlo, vhi] INCLUSIVE within the INDEX range [lo, hi]
      *  INCLUSIVE. Worst-case O(log sigma), 0 B/op. Bad indices, NaN bounds, or vlo > vhi throws. */
     rangeCount(lo: number, hi: number, vlo: number, vhi: number): number;
-    /** Rebuild this tree in place from `values` INTO the constructed buffers (0 B/op when the length
-     *  equals the constructed length), producing a structure identical to new WaveletTree(values).
+    /** Rebuild this tree in place from `values` INTO the constructed buffers (0 B/op for any length up
+     *  to the constructed length, after a first successful call that allocates), producing a structure
+     *  identical to new WaveletTree(values).
      *  values.length must be an integer in [1, constructed length], else a tagged throw. NaN / non-
      *  finite entries still throw (filtering them is the caller's job). O(m log sigma). */
     rebuildFrom(values: ArrayLike<number>): this;

@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-26
+
 ### Fixed
 
 - `MinMaxHeap.build`: a negative `length`, or a fractional one below the capacity, on both
@@ -39,7 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (bad entry on the second read, a getter that throws, an allocation that throws, a nested rebuild),
   and parity with the 1.6.4 code of this class on 448 valid histories. On that code 12 of the 24 fail.
   All 15 mutants of `LogN.js` fail the file.
-- `npm test` is expected to run 1698 tests (1674 measured before this file + 24).
+- `npm test` now runs 1698 tests (measured by the gate run of 2026-12-26 at commit dd2cbb6,
+  1698 pass, 0 fail).
 
 ### Docs
 
@@ -54,6 +57,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README, `llms.txt`, `LogN.d.ts`: the `rangeIter` entries of `SkipList`, `Treap`, `Scapegoat`,
   `SplayTree` and `SortedArray` now say that a change made before the first `next()` is not
   detected. No behaviour change.
+- `LogN.d.ts`: `WaveletTree.rebuildFrom` is 0 B/op for any length up to the constructed length, after
+  a first successful call that allocates. The comment named only the constructed length.
 
 ## [1.6.4] - 2026-12-22
 
@@ -1707,7 +1712,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.5...HEAD
+[1.6.5]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...v1.6.5
 [1.6.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...v1.6.4
 [1.6.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.1...v1.6.2
