@@ -16,6 +16,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SortedArray.build`: a fractional length above 1 threw an untagged native RangeError. It now
   throws the documented `[lite-logn]` count error.
 - Not fixed: `BinaryHeap.build` and `QuadHeap.build` still accept such lengths.
+- `WaveletTree.rebuildFrom`: on the first call, a source with an entry that read finite and then
+  non-finite (a getter or a Proxy; a plain array cannot do this) was refused with the right error,
+  but the tree had already lost its data and every quantile read 0. An allocation that failed during
+  the first call also damaged the tree, for any source. The first call now stores its buffers only
+  when the rebuild succeeds, so a refused one leaves the tree as it was. The next call then allocates
+  again. Later calls still allocate nothing.
 
 ### Testing
 
@@ -29,7 +35,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without a case fails. On the doors that splay or shorten an alias chain, a separate check
   compares the contents with the test's own model (keys and values, edges and rooting, owners).
   Planted writes prove that the comparison can fail, and 8 mutants of `LogN.js` all fail the file.
-- `npm test` is expected to run 1674 tests (1640 measured before this file + 34).
+- New `test/WaveletRebuildReject.test.mjs` (24 tests): a refused `rebuildFrom` compared field by field
+  (bad entry on the second read, a getter that throws, an allocation that throws, a nested rebuild),
+  and parity with the 1.6.4 code of this class on 448 valid histories. On that code 12 of the 24 fail.
+  All 15 mutants of `LogN.js` fail the file.
+- `npm test` is expected to run 1698 tests (1674 measured before this file + 24).
 
 ### Docs
 
@@ -38,6 +48,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the doors of `SplayTree`, `LinkCutTree`, `PairingHeap` and `FibonacciHeap` that may reshape the
   structure. Law 3 and #45 now point to it. No code change.
 - LEDGER new entry #79: the length check of `MinMaxHeap.build` and `SortedArray.build`.
+- LEDGER new entry #80: the double read in `WaveletTree.rebuildFrom`. #78 now also names
+  `_srcScratch` and `_sortScratch`, for a later call with a source that changes between its two reads.
+- README and `llms.txt`: the first successful `rebuildFrom` allocates the buffers, not the first call.
 - README, `llms.txt`, `LogN.d.ts`: the `rangeIter` entries of `SkipList`, `Treap`, `Scapegoat`,
   `SplayTree` and `SortedArray` now say that a change made before the first `next()` is not
   detected. No behaviour change.

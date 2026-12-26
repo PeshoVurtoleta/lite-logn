@@ -925,7 +925,7 @@ The roster (one member per session, each landing append-only):
     producing a structure IDENTICAL to `new WaveletTree(values)`. `values.length` must be an integer in
     [1, constructed length], else a tagged throw; NaN / non-finite entries still throw (filtering them is
     the caller's job). Build's sort / dedupe / compress temporaries and worst-case level buffers are
-    allocated LAZILY on the FIRST rebuildFrom (~32 B / constructed element, one-time); every LATER rebuild
+    allocated LAZILY on the FIRST successful rebuildFrom (~32 B / constructed element, one-time); every LATER rebuild
     is 0 B/op, and a never-rebuilt instance keeps the 1.3.0 footprint. S4: build normalizes -0 to +0
     (cold). O(m log sigma).
   - `length` / `size` getters -> the element count (the source length); `levels` getter ->

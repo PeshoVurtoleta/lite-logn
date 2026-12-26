@@ -7790,7 +7790,7 @@ export class WaveletTree {
         this._Lmax = Lmax;                     // worst-case level rows (lazily allocated by rebuildFrom)
         this._rebuildReady = false;            // rebuildFrom's worst-case buffers + scratch not yet made
         // Declare the lazily-added rebuild scratch up front (all instances share ONE hidden class,
-        // whether or not rebuildFrom is ever called). Allocated on the first rebuildFrom.
+        // whether or not rebuildFrom is ever called). Allocated on the first successful rebuildFrom.
         this._srcScratch = null;
         this._sortScratch = null;
         this._codes = null;
@@ -7802,18 +7802,30 @@ export class WaveletTree {
     /**
      * @private Build the matrix from `values[0..m)`. `useInstance` false (construction) uses LOCAL
      * scratch (GC'd) and allocates ACTUAL-level `_words` / `_Z` / `_blk` / `_remap` -- so a never-
-     * rebuilt instance keeps the 1.3.0 footprint. `useInstance` true (rebuildFrom, after the one-time
-     * worst-case allocation) reuses the instance scratch + worst-case buffers, so it is 0 B/op. Cold,
-     * O(m log sigma). S4: -0 is normalized to +0. Fails closed on any non-finite entry BEFORE the
-     * queryable buffers (`_words` / `_n` / ...) are touched, so a throw leaves the tree unchanged.
+     * rebuilt instance keeps the 1.3.0 footprint. `useInstance` true (rebuildFrom): the first call
+     * allocates 8 worst-case buffers into LOCALS, stored on the instance only by the commit at the end;
+     * a later call reuses them, so it is 0 B/op. Cold, O(m log sigma). S4: -0 is normalized to +0.
+     * A rejected entry on a first call changes no own field; on a later call it can change only elements of
+     * `_srcScratch` / `_sortScratch`, which no query reads.
      */
     _fill(values, m, useInstance) {
         const wpl = this._wpl, blocks = this._blocks, blkStride = this._blkStride;
-        let src, sort, codes, nxt;
-        if (useInstance) { src = this._srcScratch; sort = this._sortScratch; codes = this._codes; nxt = this._nxt; }
-        else { src = new Float64Array(m); sort = new Float64Array(m); codes = new Int32Array(m); nxt = new Int32Array(m); }
+        let src, sort, codes, nxt, remap, words, Z, blk;
+        if (useInstance && this._rebuildReady) {
+            src = this._srcScratch; sort = this._sortScratch; codes = this._codes; nxt = this._nxt;
+            remap = this._remap; words = this._words; Z = this._Z; blk = this._blk;
+        } else {
+            const len = useInstance ? this._cap : m;
+            src = new Float64Array(len); sort = new Float64Array(len);
+            codes = new Int32Array(len); nxt = new Int32Array(len);
+            if (useInstance) {                // first rebuildFrom: worst-case buffers, LOCAL until the commit
+                const Lmax = this._Lmax;
+                words = new Uint32Array(Lmax * wpl); Z = new Int32Array(Lmax);
+                blk = new Uint32Array(Lmax * blkStride); remap = new Float64Array(len);
+            }
+        }
         // Snapshot + validate finite (typeof-first). S4: normalize -0 to +0. Throws before ANY
-        // queryable buffer is written (only the scratch is touched here) -> the tree stays unchanged.
+        // queryable buffer is written: only `src` / `sort` are touched here.
         for (let i = 0; i < m; i++) {
             const v = values[i];
             if (typeof v !== 'number' || !Number.isFinite(v)) {
@@ -7837,9 +7849,7 @@ export class WaveletTree {
         let bitlen = 0;
         while (2 ** bitlen < sigma) bitlen++;
         const L = bitlen === 0 ? 1 : bitlen;  // <= Lmax by construction (sigma <= m <= _cap)
-        let remap, words, Z, blk;
         if (useInstance) {
-            remap = this._remap; words = this._words; Z = this._Z; blk = this._blk;
             for (let i = 0; i < sigma; i++) remap[i] = sort[i]; // copy distinct into the pre-alloc remap
         } else {
             remap = sort.slice(0, sigma);     // ACTUAL-sized distinct table
@@ -7889,9 +7899,13 @@ export class WaveletTree {
             }
             blk[bbase + blocks] = acc;
         }
-        // Assign the queryable buffers LAST (after the finite scan cannot throw), then the counts.
+        // COMMIT: `_fill` assigns own fields only here, after the last step that can throw.
         this._words = words; this._Z = Z; this._blk = blk; this._remap = remap;
-        if (useInstance) { this._codes = cur; this._nxt = nx; } // keep the swapped scratch identities
+        if (useInstance) {
+            this._srcScratch = src; this._sortScratch = sort;
+            this._codes = cur; this._nxt = nx; // keep the swapped scratch identities
+            this._rebuildReady = true;
+        }
         this._n = m;                          // current element count
         this._sigma = sigma;                  // distinct value count
         this._levels = L;                     // ceil(log2 sigma), >= 1
@@ -7904,11 +7918,14 @@ export class WaveletTree {
      * else a tagged throw; NaN / non-finite entries still throw `[lite-logn]` (filtering them is the
      * caller's job -- lite-hud does it). O(m log sigma).
      *
-     * MEMORY: the FIRST call allocates the worst-case rebuild buffers + build scratch ONCE --
+     * MEMORY: the FIRST successful call allocates the worst-case rebuild buffers + build scratch ONCE --
      * `Lmax*wpl + Lmax*blkStride` Uint32 words (`Lmax = ceil(log2 cap)`, `wpl = ceil(cap/32)`) plus
      * `Lmax` Int32, `cap` Float64 (`_remap`), and `2*cap` Float64 + `2*cap` Int32 of scratch (~32 B
      * per constructed element). EVERY LATER rebuildFrom is 0 B/op. A never-rebuilt instance never pays
      * this and keeps the 1.3.0 footprint.
+     *
+     * REJECTION: a rejected call leaves every query as it was. A first call that throws keeps none of its
+     * buffers (the next call allocates again).
      * @param {ArrayLike<number>} values  finite numbers (any order); length <= the constructed length
      * @returns {this}
      */
@@ -7922,28 +7939,15 @@ export class WaveletTree {
                 '[lite-logn] WaveletTree.rebuildFrom length must be an integer in [1, ' + this._cap +
                 '] (the constructed length), got ' + String(m));
         }
-        // VALIDATE (read-only) BEFORE allocating or swapping any buffer, so a rejected rebuild (a
-        // non-finite entry) leaves every query byte-identical -- the lazy swap below must not run on a
-        // build that will throw. (`_fill` re-scans, but by then it cannot throw.)
+        // VALIDATE (read-only) BEFORE any allocation or write, so a bad source that reads the same twice is
+        // rejected here with every own field unchanged. `_fill` reads and validates each entry AGAIN: an
+        // entry that changed between the two reads is rejected there.
         for (let j = 0; j < m; j++) {
             const v = values[j];
             if (typeof v !== 'number' || !Number.isFinite(v)) {
                 throw new TypeError(
                     '[lite-logn] WaveletTree value must be a finite number, got ' + String(v));
             }
-        }
-        if (!this._rebuildReady) {
-            // ONE-TIME worst-case allocation (disclosed above): later rebuilds reuse these -> 0 B/op.
-            const cap = this._cap, Lmax = this._Lmax, wpl = this._wpl, blkStride = this._blkStride;
-            this._words = new Uint32Array(Lmax * wpl);
-            this._Z = new Int32Array(Lmax);
-            this._blk = new Uint32Array(Lmax * blkStride);
-            this._remap = new Float64Array(cap);
-            this._srcScratch = new Float64Array(cap);
-            this._sortScratch = new Float64Array(cap);
-            this._codes = new Int32Array(cap);
-            this._nxt = new Int32Array(cap);
-            this._rebuildReady = true;
         }
         this._fill(values, m, true);
         return this;

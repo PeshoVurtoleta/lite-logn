@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77 and #79 (end of B), #78 (end of D) were added
-after the first pass. A new entry takes the next free number (#80 on) and is placed at the end of its section;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D) were
+added after the first pass. A new entry takes the next free number (#81 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -32,7 +32,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
    a rejected op leaves byte-identical state, except the scratch slots and reshaping doors that #78
-   names. *(#10, #24, #25, #26, #47, #64, #71, #78, #79)*
+   names. *(#10, #24, #25, #26, #47, #64, #71, #78, #79, #80)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -554,6 +554,36 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     .handoff/evidence/mmhlen/ (probe/probe.log, coder/, review-r1/, fix1/SUMMARY.log);
     test/BuildLength.test.mjs.*
 
+80. **A second read is a second door: `WaveletTree.rebuildFrom` swapped its buffers between two reads.**
+    It scanned the source, put the empty worst-case buffers on the instance (first call only), and then
+    `_fill` read every entry again. An entry that read finite and then NaN (a getter, a Proxy) threw the
+    right TypeError over an emptied tree: eight quantiles went from [1,2,3,3,5,7,8,9] to all 0. A
+    comment said the second scan "cannot throw". An allocation that threw midway also left a damaged tree.
+    Fix: a first call builds in locals, and `_fill` assigns own fields only in one commit after the last
+    step that can throw. The read-only pre-scan stays, so a plain bad array is refused before any
+    allocation or write. Cost: a first call rejected after the pre-scan keeps none of its buffers, so
+    the next call allocates again ("the first successful call allocates" in the docs).
+    Not byte-exact, by ruling (2026-12-26, "Name it as scratch"): on a later call such a source can leave
+    changed elements in `_srcScratch` / `_sortScratch`. No query reads them. The declined alternative
+    restored the scratch on the error path, for a state no query can see.
+    Sweep: every door that takes an array. The only other entry read twice is `matrix[0]` in
+    `Fenwick2D.build` and `SegmentTree2D.build`; both check the row again and fill a fresh object.
+    `length` is read twice by every bulk door (see #79).
+    Gate (DETERMINISTIC): `test/WaveletRebuildReject.test.mjs`, 24 tests; 12 of them fail on the 1.6.4
+    code of this class, and 448 valid histories match it field by field. All 15 mutants of `LogN.js` fail
+    the file. The first run let one through: a later call that replaced a buffer by its `slice()`, which
+    a count of `new` calls cannot see. The test now also compares buffer identity.
+    Lesson: never write state between two reads of one input, and commit after the last step that can
+    throw; a count of constructor calls is not a count of allocations.
+    Limits (law 8): a source that calls `rebuildFrom` on the same tree from a getter during a LATER call
+    still mixes both sources, as before (on a first call the two stay apart). A native stack overflow
+    inside a later call can leave a half-written tree, as before. A `subarray` view made on every later
+    call passes this file. The failed allocations are planted throws, not a real out-of-memory. The
+    parity test and the frozen-build control skip without commit 42e6a1a.
+    *Source: maintainer rulings 2026-12-25 (Q-ND3-F4) and 2026-12-26; .handoff/PLAN-wtrb.md;
+    .handoff/evidence/nd3-f4/probe.log; .handoff/evidence/wtrb/ (run1, run2, final, review-r1);
+    test/WaveletRebuildReject.test.mjs.*
+
 ---
 
 ## C. Measurement and witness lessons
@@ -1002,6 +1032,9 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     - `PairingHeap` / `FibonacciHeap` `decreaseKey` (wrong owner, wrong direction) and `remove` (wrong
       owner), on an alias chain of two hops or more: `_alias` path halving; every id keeps its owner.
     Every other door is byte-exact. A read miss is not a rejected op; a bad argument to a read is.
+    Amended 2026-12-26 by #80 (maintainer ruling): `WaveletTree.rebuildFrom` on a LATER call, only for a
+    source that changes between its two reads: elements of `_srcScratch` and `_sortScratch`. The gate
+    below has no such source; `test/WaveletRebuildReject.test.mjs` checks that case.
     Measured before the gate was written: a discovery probe (254201 calls, 241841 of them threw, node
     v26.8.2, untimed) found writes on exactly these 18 rejecting doors.
     Gate (DETERMINISTIC, `npm test`): `test/RejectedOpSnapshot.test.mjs` diffs every own field by
