@@ -185,7 +185,7 @@ export class SkipList {
     predecessor(key: number): number | undefined;
     /** A version-stamped iterator over keys in [lo, hi] inclusive, ascending. Bounds
      *  may be +-Infinity (unbounded ends); NaN or lo > hi throws; mutation during
-     *  iteration throws. */
+     *  iteration throws; a change made before the first next() is not detected. */
     rangeIter(lo: number, hi: number): IterableIterator<number>;
     /** Visit every (key, value) pair in ascending key order. */
     forEach(fn: (key: number, value: number, list: SkipList) => void): void;
@@ -233,7 +233,7 @@ export class Treap {
     predecessor(key: number): number | undefined;
     /** A version-stamped iterator over keys in [lo, hi] inclusive, ascending. Bounds
      *  may be +-Infinity (unbounded ends); NaN or lo > hi throws; mutation during
-     *  iteration throws. */
+     *  iteration throws; a change made before the first next() is not detected. */
     rangeIter(lo: number, hi: number): IterableIterator<number>;
     /** Visit every (key, value) pair in ascending key order. */
     forEach(fn: (key: number, value: number, treap: Treap) => void): void;
@@ -294,7 +294,7 @@ export class Scapegoat {
     predecessor(key: number): number | undefined;
     /** A version-stamped iterator over keys in [lo, hi] inclusive, ascending. Bounds
      *  may be +-Infinity (unbounded ends); NaN or lo > hi throws; mutation during
-     *  iteration throws. */
+     *  iteration throws; a change made before the first next() is not detected. */
     rangeIter(lo: number, hi: number): IterableIterator<number>;
     /** Visit every (key, value) pair in ascending key order. */
     forEach(fn: (key: number, value: number, tree: Scapegoat) => void): void;
@@ -343,7 +343,9 @@ export class MinMaxHeap {
     /** Iterate live entity ids in unspecified (heap-array) order (NOT sorted). */
     [Symbol.iterator](): IterableIterator<number>;
 
-    /** Floyd O(n) bulk build from parallel ids/keys arrays (level-aware sift-down). */
+    /** Floyd O(n) bulk build from parallel ids/keys arrays (level-aware sift-down). Throws on a
+     *  non-array-like, a length mismatch, a count that is not an integer in [0, capacity], a bad id
+     *  or a non-finite key. */
     static build(
         ids: ArrayLike<number>,
         keys: ArrayLike<number>,
@@ -394,7 +396,8 @@ export class SplayTree {
     predecessor(key: number): number | undefined;
     /** A version-stamped, NON-splaying iterator over keys in [lo, hi] inclusive, ascending.
      *  Bounds may be +-Infinity (unbounded ends); NaN or lo > hi throws; any mutation
-     *  (INCLUDING a get / has) during iteration throws. */
+     *  (INCLUDING a get / has) during iteration throws; a change made before the first
+     *  next() is not detected. */
     rangeIter(lo: number, hi: number): IterableIterator<number>;
     /** Visit every (key, value) pair in ascending key order (NON-splaying). */
     forEach(fn: (key: number, value: number, tree: SplayTree) => void): void;
@@ -681,7 +684,8 @@ export class SortedArray {
     max(): number | undefined;
     /** A version-stamped iterator over keys in [lo, hi] inclusive, ascending. Bounds
      *  may be +-Infinity (unbounded ends); NaN or lo > hi throws; mutation during
-     *  iteration throws. O(log n + k). */
+     *  iteration throws; a change made before the first next() is not detected.
+     *  O(log n + k). */
     rangeIter(lo: number, hi: number): IterableIterator<number>;
     /** Visit every (key, value) pair in ascending key order (contiguous O(n) scan). */
     forEach(fn: (key: number, value: number, sortedArray: SortedArray) => void): void;
@@ -689,7 +693,8 @@ export class SortedArray {
     clear(): this;
 
     /** O(n log n) build from two parallel array-likes of finite numbers: sort once by key.
-     *  Length mismatch, count outside [1, 2^31-1], non-finite entry, or a duplicate key throws. */
+     *  Length mismatch, a count that is not an integer in [1, 2^31-1], non-finite entry, or a
+     *  duplicate key throws. */
     static build(keys: ArrayLike<number>, values: ArrayLike<number>): SortedArray;
 }
 

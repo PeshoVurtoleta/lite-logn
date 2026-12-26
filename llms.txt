@@ -550,8 +550,8 @@ The roster (one member per session, each landing append-only):
   - `successor(key)` -> key | undefined. Smallest key STRICTLY greater than key.
   - `predecessor(key)` -> key | undefined. Largest key STRICTLY less than key.
   - `rangeIter(lo, hi)` -> iterator of keys in [lo, hi] INCLUSIVE, ascending;
-    VERSION-STAMPED (mutation mid-iteration throws). Bounds may be +-Infinity;
-    NaN or lo > hi throws.
+    VERSION-STAMPED (mutation mid-iteration throws; a change made before the first
+    `next()` is not detected). Bounds may be +-Infinity; NaN or lo > hi throws.
   - `size` / `capacity` getters; `clear()` -> this (empty, keep capacity, reset the
     PRNG to its initial seed); `forEach(fn)` visits (key, value, list) ascending.
 
@@ -580,8 +580,8 @@ The roster (one member per session, each landing append-only):
   - `successor(key)` -> key | undefined. Smallest key STRICTLY greater than key.
   - `predecessor(key)` -> key | undefined. Largest key STRICTLY less than key.
   - `rangeIter(lo, hi)` -> iterator of keys in [lo, hi] INCLUSIVE, ascending; VERSION-
-    STAMPED (structural OR value mutation mid-iteration throws). Bounds may be
-    +-Infinity; NaN or lo > hi throws.
+    STAMPED (structural OR value mutation mid-iteration throws; a change made before the
+    first `next()` is not detected). Bounds may be +-Infinity; NaN or lo > hi throws.
   - `size` / `capacity` getters; `clear()` -> this (empty, keep capacity, reset the
     PRNG to its initial seed); `forEach(fn)` visits (key, value, treap) ascending.
   - `split(key)` -> [left, right]. left holds keys < key, right holds keys >= key;
@@ -617,8 +617,8 @@ The roster (one member per session, each landing append-only):
   - `successor(key)` -> key | undefined. Smallest key STRICTLY greater than key.
   - `predecessor(key)` -> key | undefined. Largest key STRICTLY less than key.
   - `rangeIter(lo, hi)` -> iterator of keys in [lo, hi] INCLUSIVE, ascending; VERSION-
-    STAMPED (structural OR value mutation mid-iteration throws). Bounds may be +-Infinity;
-    NaN or lo > hi throws.
+    STAMPED (structural OR value mutation mid-iteration throws; a change made before the
+    first `next()` is not detected). Bounds may be +-Infinity; NaN or lo > hi throws.
   - `size` / `capacity` / `alpha` getters; `clear()` -> this (empty, keep capacity);
     `forEach(fn)` visits (key, value, tree) ascending.
   - There is deliberately NO `split` / `merge` (the documented asymmetry vs Treap: no
@@ -642,7 +642,7 @@ The roster (one member per session, each landing append-only):
     live ids in UNSPECIFIED (heap-array) order -- NOT sorted / pop order.
   - `MinMaxHeap.build(ids, keys, capacity)` -> MinMaxHeap. Floyd O(n) bulk build from parallel
     arrays (deepest-first, level-aware sift-down); fails closed on non-array-like / length
-    mismatch, count > capacity, out-of-range id, or non-finite key.
+    mismatch, a count that is not an integer in [0, capacity], out-of-range id, or non-finite key.
 - `SplayTree` -- class. A SELF-ADJUSTING BST ordered map (key -> value) via top-down splay;
   the LEAN member (no rank / select / split / merge).
   - `new SplayTree(capacity)` -- capacity an integer in [1, 2^31-1]. Allocates the four typed-
@@ -662,7 +662,8 @@ The roster (one member per session, each landing append-only):
   - `rangeIter(lo, hi)` -> IterableIterator<number>. Keys in [lo, hi] INCLUSIVE, ascending; a
     NON-splaying, VERSION-STAMPED in-order walk (leaves _root + _version byte-identical). Bounds
     may be +-Infinity; NaN or lo > hi throws; any mutation mid-iteration (INCLUDING a get/has,
-    since reads splay) throws `[lite-logn]`.
+    since reads splay) throws `[lite-logn]`; a change made before the first `next()` is not
+    detected.
   - `size` / `capacity` getters; `clear()` -> this; `forEach(fn)` and `[Symbol.iterator]()`
     are NON-splaying ascending-key walks (forEach passes (key, value, tree)).
 - `BinomialHeap` -- class. The family's first MERGEABLE priority queue: a forest of binomial
@@ -827,12 +828,14 @@ The roster (one member per session, each landing append-only):
   - `min()` / `max()` -> key | undefined. O(1) (index 0 / size-1); undefined if empty.
   - `rangeIter(lo, hi)` -> IterableIterator<number>. Keys in [lo, hi] INCLUSIVE, ascending; O(log n
     + k) (a lower-bound seek + contiguous walk). Bounds may be +-Infinity; NaN or lo > hi throws; any
-    structural mutation mid-iteration throws `[lite-logn]` (VERSION-STAMPED).
+    structural mutation mid-iteration throws `[lite-logn]` (VERSION-STAMPED); a change made before
+    the first `next()` is not detected.
   - `size` / `capacity` getters; `clear()` -> this (O(1) size reset, keeps capacity); `forEach(fn)`
     visits (key, value, sortedArray) in ascending key order (a contiguous scan, NOT version-stamped).
   - `SortedArray.build(keys, values)` -> SortedArray. O(n log n) build from two parallel array-likes
     (sort once by key, load into a fresh map sized to the count); fails closed on a non-array-like,
-    length mismatch, count outside [1, 2^31-1], any non-finite key / value, or a DUPLICATE key.
+    length mismatch, a count that is not an integer in [1, 2^31-1], any non-finite key / value, or a
+    DUPLICATE key.
 
 - `PersistentSegTree` -- class. A FULLY PERSISTENT (BRANCHING) segment tree via PATH-COPYING: an
   associative range-fold (min / max / sum / gcd, frozen at ctor) over a fixed-length array where EVERY

@@ -8,8 +8,8 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75, #76 and #77 (end of B), #78 (end of D) were added
-after the first pass. A new entry takes the next free number (#79 on) and is placed at the end of its section;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77 and #79 (end of B), #78 (end of D) were added
+after the first pass. A new entry takes the next free number (#80 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -32,7 +32,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
    a rejected op leaves byte-identical state, except the scratch slots and reshaping doors that #78
-   names. *(#10, #24, #25, #26, #47, #64, #71, #78)*
+   names. *(#10, #24, #25, #26, #47, #64, #71, #78, #79)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -521,12 +521,38 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     exhaustion test is open exactly on the changes that exhaust: test the change that empties the
     rest, and the change after the last item.
     Limits (law 8): a change made before the first `next()` is not detected (the stamp is taken at
-    the first `next()`), in all five classes; pinned unchanged, open for the maintainer.
+    the first `next()`), in all five classes; pinned unchanged, and documented by ruling (2026-12-25).
     SplayTree's `_rangeGen` still advances (`_succNode`, a pure read) before its check; nothing
     gates that.
     *Source: RESEARCH.md 22.10; .handoff/research/bst-intake/{iter.js,iter-out.txt};
     .handoff/PLAN-rif.md; .handoff/evidence/rif/ (run-r1-*.log, run-r2-*.log, revert-head.txt);
     test/RangeIterInvalidation.test.mjs.*
+
+79. **A length is a value too: `MinMaxHeap.build` took -1 and 2.5 as a count.**
+    It tested `typeof length`, the two lengths against each other, and `count > capacity`, so a
+    negative or fractional length passed and became `_n`: `size` read -1, -0, 2.5 or -Infinity, and
+    on a heap built at -1 the first `push` was lost (`size` 0, no minimum). `SortedArray.build` had
+    the range test but no integer test, so 2.5 failed in `new Array(2.5)` with an untagged error.
+    Fix: a `Number.isInteger` test on the local that the loop uses. In `MinMaxHeap` it stands after
+    the older tests, so NaN, 2^32 and Infinity keep their messages, and `_n = count | 0` turns a
+    length of -0 into 0. The capacity is still checked first. One refusal changes: a
+    fractional length that also has a bad entry now reports the length (RangeError), not the entry
+    (a bad key was a TypeError).
+    Sweep: 12 bulk doors probed on the 1.6.4 build with 9 lengths. The hole was in four. Open:
+    `BinaryHeap.build` and `QuadHeap.build` still accept -1, -0, 2.5 and -Infinity. Their class text
+    is pinned (decisions/0023, D-QH1 and Rule Q5), so they wait for their own unit (ruling
+    2026-12-26).
+    Gate (DETERMINISTIC): `test/BuildLength.test.mjs`, 34 tests; on the 1.6.4 build 10 of them fail.
+    36 of 37 mutants fail the file. The survivor re-reads `ids.length` in the heapify loop only.
+    Review r1 rejected one literal item: the "no entry was read" log had no must-fail control, and a
+    test helper that logged nothing still passed.
+    Lesson: `typeof x === 'number'` plus an upper bound is not an integer check, and an assertion
+    that a log is empty needs a control that fills the log.
+    Limits (law 8): a `length` getter that returns a Symbol on its second read still gives an
+    untagged TypeError in `MinMaxHeap.build`. Fuller checks of hostile getters were not made.
+    *Source: maintainer rulings 2026-12-12 and 2026-12-26; .handoff/PLAN-mmhlen.md;
+    .handoff/evidence/mmhlen/ (probe/probe.log, coder/, review-r1/, fix1/SUMMARY.log);
+    test/BuildLength.test.mjs.*
 
 ---
 

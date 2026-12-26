@@ -517,7 +517,7 @@ sl.delete(50);         // -> true (idempotent: false if absent)
 | `delete` | `delete(key) -> boolean` | expected O(log n) | Idempotent: `false` if absent, `true` if removed. Non-finite key throws. |
 | `successor` | `successor(key) -> number \| undefined` | expected O(log n) | The smallest key STRICTLY greater than `key`, or `undefined`. `key` need not be present. |
 | `predecessor` | `predecessor(key) -> number \| undefined` | expected O(log n) | The largest key STRICTLY less than `key`, or `undefined`. `key` need not be present. |
-| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(log n + k) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity` (unbounded ends); `NaN` or `lo > hi` throws; a structural mutation mid-iteration throws. |
+| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(log n + k) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity` (unbounded ends); `NaN` or `lo > hi` throws; a structural mutation mid-iteration throws (a change made before the first `next()` is not detected). |
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, list)` in ascending key order. |
 | `clear` | `clear() -> this` | O(capacity) | Empties the list, keeps capacity, resets the PRNG to its initial seed. |
 | `size` / `capacity` | getters | O(1) | Live entry count / fixed capacity. |
@@ -559,7 +559,7 @@ const whole = Treap.merge(lo, hi);// fuse back (all lo keys < all hi keys); both
 | `select` | `select(k) -> number \| undefined` | expected O(log n) | The k-th smallest key (0-based), or `undefined` if `k` is out of `[0, size)`. Non-integer `k` throws. |
 | `successor` | `successor(key) -> number \| undefined` | expected O(log n) | The smallest key STRICTLY greater than `key`, or `undefined`. |
 | `predecessor` | `predecessor(key) -> number \| undefined` | expected O(log n) | The largest key STRICTLY less than `key`, or `undefined`. |
-| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(k log n) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity`; `NaN` or `lo > hi` throws; a structural OR value mutation mid-iteration throws. |
+| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(k log n) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity`; `NaN` or `lo > hi` throws; a structural OR value mutation mid-iteration throws (a change made before the first `next()` is not detected). |
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, treap)` in ascending key order. |
 | `clear` | `clear() -> this` | O(n_own) | Empties the treap, keeps capacity, resets the PRNG to its initial seed. Frees ONLY the nodes reachable from this view's root (a stackless rotate-to-vine teardown), so clearing a `split` view leaves its sibling intact and clearing a consumed view frees nothing. |
 | `split` | `split(key) -> [Treap, Treap]` | expected O(log n) | `[left (keys < key), right (keys >= key)]`; rewires in place, so the two treaps SHARE this treap's arena and this is CONSUMED (left empty). |
@@ -602,7 +602,7 @@ sg.successor(20);      // -> 50   (smallest key strictly greater)
 | `select` | `select(k) -> number \| undefined` | worst-case O(log n) | The k-th smallest key (0-based), or `undefined` if `k` is out of `[0, size)`. Non-integer `k` throws. |
 | `successor` | `successor(key) -> number \| undefined` | worst-case O(log n) | The smallest key STRICTLY greater than `key`, or `undefined`. |
 | `predecessor` | `predecessor(key) -> number \| undefined` | worst-case O(log n) | The largest key STRICTLY less than `key`, or `undefined`. |
-| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(k log n) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity`; `NaN` or `lo > hi` throws; a structural OR value mutation mid-iteration throws. |
+| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(k log n) | Version-stamped iterator over keys in `[lo, hi]` INCLUSIVE, ascending. Bounds may be `+-Infinity`; `NaN` or `lo > hi` throws; a structural OR value mutation mid-iteration throws (a change made before the first `next()` is not detected). |
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, tree)` in ascending key order. |
 | `clear` | `clear() -> this` | O(capacity) | Empties the tree, keeps capacity. |
 | `size` / `capacity` / `alpha` | getters | O(1) | Live entry count / fixed capacity / frozen weight-balance factor. |
@@ -645,7 +645,7 @@ h.popMax();            // -> 3   (the id at the maximum key)      -- worst-case 
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(id, key, heap)` in UNSPECIFIED (heap-array) order -- NOT sorted / pop order. |
 | `[Symbol.iterator]` | `-> IterableIterator<number>` | O(n) | Yields live ids in UNSPECIFIED (heap-array) order. |
 | `size` / `capacity` | getters | O(1) | Live entry count / fixed capacity. |
-| `MinMaxHeap.build` | `build(ids, keys, capacity) -> MinMaxHeap` | O(n) | Floyd bulk build from parallel arrays (deepest-first, level-aware sift-down); fails closed on non-array-like / length mismatch, count > capacity, out-of-range id, or non-finite key. |
+| `MinMaxHeap.build` | `build(ids, keys, capacity) -> MinMaxHeap` | O(n) | Floyd bulk build from parallel arrays (deepest-first, level-aware sift-down); fails closed on non-array-like / length mismatch, a count that is not an integer in [0, capacity], out-of-range id, or non-finite key. |
 
 </details>
 
@@ -679,7 +679,7 @@ sp.delete(3);       // -> true (splay to root, then join the subtrees)
 | `set` | `set(key, value) -> this` | amortized O(log n) | Insert, or update the value in place if key exists (splay it up first). Non-finite key/value throws; a full pool throws. |
 | `delete` | `delete(key) -> boolean` | amortized O(log n) | Splay the target to the root, then JOIN its subtrees. `true` if present, `false` if absent (idempotent). Non-finite key throws. |
 | `successor` / `predecessor` | `(key) -> number \| undefined` | amortized O(log n) | The strictly-greater / strictly-less key, or `undefined`. Each SPLAYS the closest node to `key`, then the returned key (it ends at the root; with no answer the closest node stays there), and bumps the version once (none on an empty tree). Non-finite key throws. |
-| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O((k + 1) * depth) | Keys in `[lo, hi]` inclusive, ascending; NON-splaying (re-descends per key) + version-stamped (any mutation mid-iteration, INCLUDING a get/has, throws). O(log n + k) on a balanced / used tree, O(k * n) on a cold sorted-built tree (see the read-mutates note above). Bounds may be +-Infinity; NaN or lo > hi throws. |
+| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O((k + 1) * depth) | Keys in `[lo, hi]` inclusive, ascending; NON-splaying (re-descends per key) + version-stamped (any mutation mid-iteration, INCLUDING a get/has, throws; a change made before the first `next()` is not detected). O(log n + k) on a balanced / used tree, O(k * n) on a cold sorted-built tree (see the read-mutates note above). Bounds may be +-Infinity; NaN or lo > hi throws. |
 | `forEach` | `forEach(fn) -> void` | O(n * depth) | Visits `(key, value, tree)` in ascending key order (NON-splaying, re-descends per key). O(n log n) on a balanced / used tree, O(n^2) on a cold sorted-built tree (see note above). |
 | `[Symbol.iterator]` | `-> IterableIterator<number>` | O(n * depth) | Yields keys in ascending order (NON-splaying, re-descends per key -- same O(n log n) balanced / O(n^2) cold-sorted caveat as `forEach`). |
 | `clear` | `clear() -> this` | O(capacity) | Empties the tree, keeps capacity. |
@@ -956,10 +956,10 @@ built.get(5);                       // -> 50
 | `valueAt` | `valueAt(k) -> number \| undefined` | O(1) | The VALUE parallel to the key at order-statistic index `k`. Out-of-range `k` returns `undefined`; non-integer `k` throws. |
 | `successor` / `predecessor` | `successor(key) -> number \| undefined` | O(log n) | The smallest key strictly `>` (successor) / largest strictly `<` (predecessor) `key`, or `undefined`. `key` need not be present. Non-finite key throws. |
 | `min` / `max` | `min() -> number \| undefined` | O(1) | The smallest / largest key (index `0` / `size-1`); `undefined` if empty. |
-| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(log n + k) | Keys in `[lo, hi]` INCLUSIVE, ascending; a lower-bound seek then a contiguous walk. VERSION-STAMPED: any structural mutation mid-iteration throws `[lite-logn]`. Bounds may be +-Infinity; NaN or `lo > hi` throws. |
+| `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(log n + k) | Keys in `[lo, hi]` INCLUSIVE, ascending; a lower-bound seek then a contiguous walk. VERSION-STAMPED: any structural mutation mid-iteration throws `[lite-logn]` (a change made before the first `next()` is not detected). Bounds may be +-Infinity; NaN or `lo > hi` throws. |
 | `clear` | `clear() -> this` | O(1) | Resets the size counter (stale slots never read), keeping the fixed capacity; bumps the version so any live iterator fails closed. |
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, sortedArray)` in ascending key order -- a CONTIGUOUS scan, the fastest forEach in the family. NOT version-stamped. 0 B/op in the loop body (pass a hoisted callback). |
-| `SortedArray.build` | `build(keys, values) -> SortedArray` | O(n log n) | Bulk build from two parallel array-likes: sort once by key, load into a fresh map sized to the count. Fails closed on a non-array-like, length mismatch, count outside `[1, 2^31-1]`, any non-finite key / value, or a DUPLICATE key. |
+| `SortedArray.build` | `build(keys, values) -> SortedArray` | O(n log n) | Bulk build from two parallel array-likes: sort once by key, load into a fresh map sized to the count. Fails closed on a non-array-like, length mismatch, a count that is not an integer in `[1, 2^31-1]`, any non-finite key / value, or a DUPLICATE key. |
 
 Member signatures for later members are appended here as each ships.
 

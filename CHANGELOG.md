@@ -6,15 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `MinMaxHeap.build`: a negative `length`, or a fractional one below the capacity, on both
+  array-likes (-1, 2.5, -Infinity) was accepted and became the heap's `size`; on a heap built at
+  length -1, the first `push` was lost. It now throws
+  `[lite-logn] MinMaxHeap.build count must be an integer in [0, capacity], got N` before it reads an
+  entry. A length of -0 builds an empty heap whose `size` is 0 (it read -0).
+- `SortedArray.build`: a fractional length above 1 threw an untagged native RangeError. It now
+  throws the documented `[lite-logn]` count error.
+- Not fixed: `BinaryHeap.build` and `QuadHeap.build` still accept such lengths.
+
 ### Testing
 
+- New `test/BuildLength.test.mjs` (34 tests): the exact class and text for each bad length, no entry
+  read before the refusal, no effect from a length that changes after the check, and parity with the
+  1.6.4 build on 387 valid builds and 92 refused inputs. On 1.6.4's `LogN.js`, 10 of the 34 fail.
+  36 of 37 mutants of `LogN.js` fail the file.
 - New `test/RejectedOpSnapshot.test.mjs` (313 tests): each case rejects one operation and compares
   every own field before and after with a table of the 18 doors that may write. It covers all 21
   classes and reads the rejecting doors from the source: a new pair of method and throw helper
   without a case fails. On the doors that splay or shorten an alias chain, a separate check
   compares the contents with the test's own model (keys and values, edges and rooting, owners).
   Planted writes prove that the comparison can fail, and 8 mutants of `LogN.js` all fail the file.
-- `npm test` is expected to run 1640 tests (1327 + 313).
+- `npm test` is expected to run 1674 tests (1640 measured before this file + 34).
 
 ### Docs
 
@@ -22,6 +37,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   scratch slots (`Fenwick._acc`, `Fenwick2D._mag[1]`, `SkipList._update`, `Scapegoat._stack`) and
   the doors of `SplayTree`, `LinkCutTree`, `PairingHeap` and `FibonacciHeap` that may reshape the
   structure. Law 3 and #45 now point to it. No code change.
+- LEDGER new entry #79: the length check of `MinMaxHeap.build` and `SortedArray.build`.
+- README, `llms.txt`, `LogN.d.ts`: the `rangeIter` entries of `SkipList`, `Treap`, `Scapegoat`,
+  `SplayTree` and `SortedArray` now say that a change made before the first `next()` is not
+  detected. No behaviour change.
 
 ## [1.6.4] - 2026-12-22
 

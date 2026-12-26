@@ -3177,7 +3177,8 @@ export class MinMaxHeap {
      * Floyd O(n) bulk build: load every (ids[i], keys[i]) pair then heapify bottom-up in
      * O(n) (deepest-first, level-aware sift-down), rather than n individual O(log n)
      * pushes. COLD path; fails closed on any violation (non-array-like / length mismatch,
-     * count > capacity, non-integer / out-of-range id, non-finite key) before use.
+     * a count that is not an integer in [0, capacity], non-integer / out-of-range id,
+     * non-finite key) before use.
      * @param {ArrayLike<number>} ids   integers in [0, 2^32) (not required unique)
      * @param {ArrayLike<number>} keys  finite numbers, keys.length === ids.length
      * @param {number} capacity
@@ -3199,6 +3200,12 @@ export class MinMaxHeap {
             throw new RangeError(
                 '[lite-logn] MinMaxHeap.build count ' + count + ' exceeds capacity ' + capacity);
         }
+        // NaN stopped at the mismatch test above, +Infinity at the capacity test.
+        if (!Number.isInteger(count) || count < 0) {
+            throw new RangeError(
+                '[lite-logn] MinMaxHeap.build count must be an integer in [0, capacity], got ' +
+                String(count));
+        }
         const K = heap._key, I = heap._id;
         for (let i = 0; i < count; i++) {
             const id = ids[i];
@@ -3215,7 +3222,7 @@ export class MinMaxHeap {
             K[i] = key;
             I[i] = id;
         }
-        heap._n = count;
+        heap._n = count | 0; // exact: an integer in [0, capacity]; a length of -0 reads as 0
         // Floyd: sift down every internal node, deepest-first, level-aware. O(n).
         for (let i = (count >> 1) - 1; i >= 0; i--) {
             // F15: pass the SLOT `i`; the sift reads key/id INSIDE (no double at the boundary).
@@ -6789,8 +6796,8 @@ export class SortedArray {
      * O(n log n) build from two parallel array-likes: sort ONCE by key, then load the
      * sorted keys / values into a fresh SortedArray sized to the count. COLD path; fails
      * closed BEFORE the map is usable on: a non-array-like input, a keys / values length
-     * mismatch, a count outside [1, 2^31-1], any non-finite key or value (typeof-guarded),
-     * OR a DUPLICATE key (a sorted map has no room for two of the same key).
+     * mismatch, a count that is not an integer in [1, 2^31-1], any non-finite key or value
+     * (typeof-guarded), OR a DUPLICATE key (a sorted map has no room for two of the same key).
      * @param {ArrayLike<number>} keys    finite numbers (unsorted ok)
      * @param {ArrayLike<number>} values  finite numbers, parallel to keys
      * @returns {SortedArray}
@@ -6807,9 +6814,10 @@ export class SortedArray {
                 '[lite-logn] SortedArray.build keys / values length mismatch: ' + n +
                 ' vs ' + values.length);
         }
-        if (n < 1 || n > SA_MAX_CAPACITY) {
+        if (!Number.isInteger(n) || n < 1 || n > SA_MAX_CAPACITY) {
             throw new RangeError(
-                '[lite-logn] SortedArray.build count must be an integer in [1, 2^31-1], got ' + n);
+                '[lite-logn] SortedArray.build count must be an integer in [1, 2^31-1], got ' +
+                String(n));
         }
         // Pair + validate finiteness (typeof-first) BEFORE the sort, then sort by key.
         // Cold path: the pairs array is throwaway scratch (never a hot allocation).
