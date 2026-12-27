@@ -1498,3 +1498,49 @@ sweep-line geometry. Timers do not qualify: `BinaryHeap.remove(id)` covers them.
 handles; red-black or WAVL is chosen then, by measurement.
 
 The 22.10 fix comes before all of this: it is a defect in released code.
+
+## 23. Wavelet matrix reading intake (2026-12-26) -- NOT RULED: two candidates for `WaveletTree` `rank` / `select`
+
+Sources: Claude, Navarro, Ordonez, "Efficient Compressed Wavelet Trees over Large Alphabets" (arXiv 1405.1220, 2014;
+read: sections 2.2, 2.4, 4, 6 and 7), and Navarro, "Wavelet Trees for All" (CPM 2012, the author's copy; read: the
+introduction, the numeric-sequence part of section 6 and part of section 7). Ideas only, restated.
+
+**Not ruled and not reviewed. Nothing was timed, and the shipped class was not run.** MODEL marks a PYTHON MODEL of the
+loops at dd2cbb6, one run, 400 random queries per row, 0 wrong answers. It counts `_rank1` calls; a count is not a time
+(LEDGER 36). Script and output: `.handoff/research/wavelet-intake/` (local, not in git). Line numbers are `LogN.js` at
+dd2cbb6.
+
+**The design holds.** `WaveletTree` is the paper's strict variant: one bit row and one zero count per level (ADR 0019,
+D-WT2). In the paper's C++ tests the wavelet matrix beat the other pointerless layout in the same space, and it is
+their pick for range counting on point grids. Those timings do not transfer to V8.
+
+MODEL, `_rank1` calls per query:
+
+| n | distinct | levels | `rank` now | with C | `select` now | 23.1 | 23.1 + 23.2 |
+|---|---|---|---|---|---|---|---|
+| 1,000 | 37 | 6 | 12 | 6 | 77.9 | 71.9 | 59.9 |
+| 4,096 | 2,576 | 12 | 24 | 12 | 180 | 168 | 144 |
+| 16,384 | 300 | 9 | 18 | 9 | 153 | 144 | 126 |
+
+### 23.1 Candidate 1 (first): `select` walks down twice
+`select` (8087) calls `rank(value, n)` to check `k`, then walks down again from position 0. `rank` (8060) has already
+computed that same position: it is its final `lo`. One private walk that keeps both ends saves one `_rank1` call per
+level. No extra memory, no API change, the same answers.
+
+### 23.2 Candidate 2: a table C with the first bottom position of each value (the paper's "extended variant")
+Equal values are contiguous on the bottom row, so C[code] is where their run starts. `rank` then follows only its upper
+end and returns `hi - C[code]`: half the `_rank1` calls. `select` starts its climb at C[code] + k.
+- **Cost:** 4 B per distinct value for C. `select` must also check `k`, so it needs the run length too: 8 B in total.
+- **Trap:** the bottom row is in bit-reversed code order, so C[code + 1] - C[code] is NOT the count.
+- **Rebuild:** `rebuildFrom` needs C at its worst-case size in the one-time buffers, and the memory note changes.
+- **No help** for `quantile`, `rangeCount` or `access`: they do not track a run start.
+
+### 23.3 Notes, not candidates
+- `select` is the layout's weak spot in the paper as well: each level is searched over a full row of n bits. Our climb
+  calls `_rank1` at every step of that search. Searching `_blk` first, then one block, would replace most of those
+  calls with single reads. Our own idea, not modelled.
+- "The smallest value above x in an index range" is one walk in the survey. One `rangeCount` and one `quantile` already
+  answer it. A method would be new public surface: a research burst first, and only for a real consumer.
+- The entropy-compressed variants are out: they reorder the values, which breaks `quantile` and `rangeCount`.
+
+**Before any change:** a ruling, parity with a frozen build, and an interleaved A/B on `rank` and `select`.
