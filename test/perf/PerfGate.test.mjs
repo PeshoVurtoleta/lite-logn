@@ -817,13 +817,13 @@ const spSuccessorChurn = {
     statsOf(s) { return { grows: spGrows(s) }; },
 };
 
-/** BinomialHeap's zero-alloc counter: its six typed-array columns plus the private pool's
+/** BinomialHeap's zero-alloc counter: its five typed-array columns plus the private pool's
  *  free-stack, all fixed at construction, so the delta across the window must be 0 (the
  *  binary-carry union, the child-reverse popMin, and meld all rewrite slot links only). */
 function binhGrows(s) {
     const h = s.binh;
     return h._key.buffer.byteLength + h._id.buffer.byteLength +
-        h._parent.buffer.byteLength + h._child.buffer.byteLength +
+        h._child.buffer.byteLength +
         h._sibling.buffer.byteLength + h._order.buffer.byteLength +
         h._pool._free.buffer.byteLength;
 }

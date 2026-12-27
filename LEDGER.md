@@ -8,8 +8,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D) were
-added after the first pass. A new entry takes the next free number (#81 on) and is placed at the end of its section;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B)
+and #82 (end of C) were added after the first pass. A new entry takes the next free number (#83 on) and
+is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -584,6 +585,27 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     .handoff/evidence/nd3-f4/probe.log; .handoff/evidence/wtrb/ (run1, run2, final, review-r1);
     test/WaveletRebuildReject.test.mjs.*
 
+81. **A column that is written and never read.**
+    `BinomialHeap._parent`, 0.9.0 to 1.6.5: 4 B per slot and one or more stores on every link, push
+    and popMin. No operation read it, because the surface has no `decreaseKey` or `remove` (ADR 0011).
+    Found by the 2026-12-10 neon evaluation (TRIAGE D4). Ruling (maintainer), Q-N-D4 (a), 2026-12-26:
+    drop the column, and store `_order` and the Fibonacci `_degree` in a byte. Bounds: a binomial tree of
+    order k has exactly 2^k nodes, so order <= 30; a Fibonacci node of degree k heads >= F(k+2) nodes,
+    so degree <= 44 (both at capacity 2^31-1).
+    Bytes at capacity 65536 (every typed array of a fresh heap plus the free-list): Binomial
+    2,097,180 -> 1,638,421 (25.0 B/live), Fibonacci 2,949,269 -> 2,752,658 (42.0), Pairing unchanged
+    at 2,359,332.
+    Gate (DETERMINISTIC): `test/HeapColumns.test.mjs`, 17 tests. The byte count by reflection is red on
+    the frozen 1.6.5 build. Every field is compared with that build, dead slots included. A bound test
+    covers the two byte columns. Mutants: M1-M13 of the plan are red. M14, the redundant `_degree`
+    reset in push, survives and is equivalent. M7 (a byte-wide Fibonacci `_child`) makes a later test
+    loop forever; the byte gate fails first.
+    Lesson: a snapshot or a byte sum that reads a column hides that no operation needs it.
+    Limits (law 8): speed was not measured. Without git history, differences in dead slots are not seen
+    (the parity tests skip). The bound at 2^31-1 is a proof, not a run.
+    *Source: .handoff/TRIAGE-neon.md row D4; .handoff/PLAN-nd4.md; .handoff/evidence/nd4/ (b1, b2);
+    decisions/0011 and 0013 amendments 2026-12-26; test/HeapColumns.test.mjs.*
+
 ---
 
 ## C. Measurement and witness lessons
@@ -886,6 +908,27 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     is "small, not shown to be zero".
     *Source: .handoff/research/2026-12-09-eytzinger/ (r-ab.mjs; PROGRESS.md "Review fix round";
     out/main/SUMMARY.md NOTE; out/bop2/r1.jsonl, out/bop2/r3.jsonl); RESEARCH section 17 (intro).*
+
+82. **A scavenge count cannot see an object V8 allocates in old space.**
+    Unit nd4, 2026-12-26. The demo allocation gate's must-fail control, one small object per step, read
+    0 / 0 scavenges at N and 8N (diag1.log: 1 of 3 runs of the new tree, 0 of 3 of 1.6.5).
+    Mechanism: allocation-site pretenuring. The first scavenge lands within the control's first 1024
+    steps, when its ring still holds every object. Survival is 1.0, so V8 tenures the site, and later
+    objects go to old space. Traced on four of the five blind 1.6.5 cells: ratio 1.000 => tenure in each.
+    Reproduced on the 1.6.5 build with new space pre-filled: blind in 5 of 10 fill settings, one run
+    each. That is not a rate. The new tree was blind in 8 of 10. The blind cells read 0 minor and some
+    major GCs.
+    Fix: `--no-allocation-site-pretenuring` in the child. With it 0 of 20 cells were blind (10 settings,
+    both builds).
+    Lesson: a must-fail control can go blind by itself, so its red is a finding about the instrument
+    first.
+    Limits (law 8): the fix covers the demo gate only. By reading, not by a run: `test/perf/Kinds.mjs` /
+    `Lanes.mjs` and the G9 lanes of `test/torture.mjs` count minor GCs only and do not set the flag, so
+    a per-op object or array literal that stays alive for a while could be missed there. The boxed
+    numbers those lanes gate are not affected as far as known, and their controls would not show the
+    gap. Open follow-up, not fixed here.
+    *Source: .handoff/evidence/nd4/demo/ (diag1.log; r1/run.log, r1/run3.log, r1/pad.mjs);
+    demo/Demo.test.mjs.*
 
 ---
 

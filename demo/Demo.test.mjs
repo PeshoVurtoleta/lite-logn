@@ -352,9 +352,9 @@ const F64 = Float64Array, U32 = Uint32Array, I32 = Int32Array, U8 = Uint8Array, 
 const PINS = [
     ['BinaryHeap', new BinaryHeap(8, 'min'), { _key: F64, _id: U32, _pos: I32, _n: NUM, _cap: NUM, _min: BOOL }],
     ['MinMaxHeap', new MinMaxHeap(8), { _key: F64, _id: U32, _n: NUM, _cap: NUM }],
-    ['BinomialHeap', new BinomialHeap(8, 'min'), { _key: F64, _id: U32, _parent: U32, _child: U32, _sibling: U32, _order: U32, _head: NUM, _min: NUM, _n: NUM, _isMin: BOOL, _consumed: BOOL, _cap: NUM }],
+    ['BinomialHeap', new BinomialHeap(8, 'min'), { _key: F64, _id: U32, _child: U32, _sibling: U32, _order: U8, _head: NUM, _min: NUM, _n: NUM, _isMin: BOOL, _consumed: BOOL, _cap: NUM }],
     ['PairingHeap', new PairingHeap(8, 'min'), { _key: F64, _id: U32, _child: U32, _sibling: U32, _parent: U32, _pos: I32, _owner: U32, _alias: I32, _cap: NUM }],
-    ['FibonacciHeap', new FibonacciHeap(8, 'min'), { _key: F64, _id: U32, _left: U32, _right: U32, _child: U32, _parent: U32, _degree: U32, _mark: U8, _pos: I32, _owner: U32, _bucket: U32, _min: NUM, _n: NUM, _hid: NUM, _consumed: BOOL }],
+    ['FibonacciHeap', new FibonacciHeap(8, 'min'), { _key: F64, _id: U32, _left: U32, _right: U32, _child: U32, _parent: U32, _degree: U8, _mark: U8, _pos: I32, _owner: U32, _bucket: U32, _min: NUM, _n: NUM, _hid: NUM, _consumed: BOOL }],
     ['SkipList', new SkipList(8, 1), { _key: F64, _val: F64, _next: U32, _update: U32, _level: NUM, _maxLevel: NUM, _size: NUM, _stride: NUM, _cap: NUM, _version: NUM }],
     ['Treap', new Treap(8, 1), { _key: F64, _value: F64, _left: U32, _right: U32, _prio: U32, _size: U32, _root: NUM, _sr: NUM, _version: NUM }],
     ['Scapegoat', new Scapegoat(8, 2 / 3), { _key: F64, _value: F64, _left: U32, _right: U32, _size: U32, _root: NUM, _maxCount: NUM, _alpha: NUM, _invAlpha: NUM, _flat: U32, _stack: U32, _version: NUM }],
@@ -488,8 +488,11 @@ for (const id of ['1', '2', '3', '4', 'control']) {
 
 test('0-B/op (scavenge-counted, semi=1MB child): scenes 1/2/4 true 0; scene 3 <= S7; control FAILS', () => {
     const KPATH = fileURLToPath(new URL('./kernels.mjs', import.meta.url));
+    // Pretenuring off: if the first scavenge lands within the control's first 1024 steps, its ring still holds
+    // every object, V8 tenures the site, and a scavenge count reads 0.
     const res = spawnSync(process.execPath,
-        ['--expose-gc', '--max-semi-space-size=1', '--min-semi-space-size=1', '--input-type=module', '-e', ZERO_ALLOC_WORKER],
+        ['--expose-gc', '--max-semi-space-size=1', '--min-semi-space-size=1', '--no-allocation-site-pretenuring',
+            '--input-type=module', '-e', ZERO_ALLOC_WORKER],
         { env: { ...process.env, KPATH }, encoding: 'utf8', maxBuffer: 1 << 24, timeout: 120000 });
     assert.equal(res.status, 0, '[lite-logn-demo] alloc worker failed (status ' + res.status + '): ' +
         String(res.stderr || res.error || '').slice(0, 800));

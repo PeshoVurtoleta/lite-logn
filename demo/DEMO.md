@@ -110,7 +110,7 @@ Truth Panel: per-member live ns/op (approximate), the gated witness slope band o
 from `demo/witness-data.mjs`), 0 B/op; Pairing/Fibonacci are marked "disclosed by witness" for the max
 single op (no live max: the browser timer quantum is not a max); foil ns/op in the note.
 Snapshot pins: BinaryHeap `_key _id _pos _n _cap _min`; MinMaxHeap `_key _id _n _cap`;
-BinomialHeap `_key _id _parent _child _sibling _order _head _min _n _isMin _kind _consumed _cap`;
+BinomialHeap `_key _id _child _sibling _order _head _min _n _isMin _consumed _cap`;
 PairingHeap `_key _id _child _sibling _parent _pos _owner _alias _cap`;
 FibonacciHeap `_key _id _left _right _child _parent _degree _mark _pos _owner _bucket _min _n _hid _consumed`.
 Oracles: drain the heap, assert popped keys non-decreasing AND equal to a JS-array sort of

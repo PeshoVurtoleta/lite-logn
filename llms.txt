@@ -150,8 +150,8 @@ The roster (one member per session, each landing append-only):
   two binary numbers). push is O(1) AMORTIZED (O(log n) worst), popMin is O(log n) worst
   (unlink the extreme root, reverse its child list into a new root list, union back, rescan the
   O(log n) roots), and peekMin is O(1) via a cached `_min` root maintained INLINE (never
-  rescanned on the hot path). Six pointer-free typed-array columns (`_key` Float64, `_id`
-  Uint32, `_parent` / `_child` / `_sibling` / `_order` Uint32) over a private free-list
+  rescanned on the hot path). Five pointer-free typed-array columns (`_key` Float64, `_id` /
+  `_child` / `_sibling` Uint32, `_order` Uint8; no parent link) over a private free-list
   (NodePool); NIL = 0 reserves slot 0. LEAN + NON-ADDRESSABLE (the MinMaxHeap idiom): the id is
   an OPAQUE Uint32 payload in [0, 2^32) (not unique, no reverse map), so there is deliberately
   NO decreaseKey / remove / changeKey / rank / select. SHARED-ARENA meld: a meld rewires roots
@@ -207,7 +207,7 @@ The roster (one member per session, each landing append-only):
   preallocated per-arena degree bucket (`_bucket` Uint32, sized to the GOLDEN-RATIO degree bound
   D(n) <= log_phi n ~ 1.44 log2 n -- ceil(log2 cap) would undersize it -- and cleared per call in
   O(maxDegree), never left stale). Eight pointer-free columns (`_key` Float64, `_id` / `_left` /
-  `_right` / `_child` / `_parent` / `_degree` Uint32, `_mark` Uint8) + the arena-wide `_pos` Int32 +
+  `_right` / `_child` / `_parent` Uint32, `_degree` / `_mark` Uint8) + the arena-wide `_pos` Int32 +
   per-slot `_owner` + union-find `_alias` + the `_bucket` scratch, over a private free-list
   (NodePool); NIL = 0 reserves slot 0. SHARED-ARENA meld is O(1): concatenate the two circular root
   lists + a union alias redirecting the donor's heap id to the melder's (INDEPENDENT of |donor|, no
@@ -670,7 +670,7 @@ The roster (one member per session, each landing append-only):
   trees whose defining op is `meld` in O(log n). LEAN + NON-ADDRESSABLE (no decreaseKey /
   remove / rank / select); the id is an OPAQUE Uint32 payload in [0, 2^32).
   - `new BinomialHeap(capacity, kind = 'min')` -- capacity an integer in [1, 2^31-1]; kind
-    'min' | 'max' frozen at construction. Owns its OWN arena (six columns + a private pool).
+    'min' | 'max' frozen at construction. Owns its OWN arena (five columns + a private pool).
   - `BinomialHeap.arena(capacity, kind, count)` -> BinomialHeap[]. Builds `count` EMPTY heaps
     that SHARE one backing arena (pool + columns), so any two of them can meld. `capacity` is
     the arena-WIDE node budget. Fails closed on a bad capacity / kind / count (count integer >= 1).

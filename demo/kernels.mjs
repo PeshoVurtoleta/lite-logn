@@ -151,8 +151,8 @@ export function createBinomialHeapWorld(cap, target) {
     const rng = makeRng(0x3c4d5e6f);
     const snap = {
         key: new Float64Array(cap + 1), id: new Uint32Array(cap + 1),
-        parent: new Uint32Array(cap + 1), child: new Uint32Array(cap + 1),
-        sibling: new Uint32Array(cap + 1), order: new Uint32Array(cap + 1),
+        child: new Uint32Array(cap + 1),
+        sibling: new Uint32Array(cap + 1), order: new Uint8Array(cap + 1),
         head: 0, min: 0, n: 0, isMin: true, consumed: false, cap,
     };
     return { heap, rng, cap, target, seq: 0, lastOp: 0, lastId: -1, lastKey: 0, snap };
@@ -171,7 +171,7 @@ export function stepBinomialHeapWorld(w) {
 }
 export function snapshotBinomialHeap(w, out) {
     const h = w.heap;
-    out.key.set(h._key); out.id.set(h._id); out.parent.set(h._parent);
+    out.key.set(h._key); out.id.set(h._id);
     out.child.set(h._child); out.sibling.set(h._sibling); out.order.set(h._order);
     out.head = h._head; out.min = h._min; out.n = h._n;
     out.isMin = h._isMin; out.consumed = h._consumed; out.cap = h._cap;
@@ -237,7 +237,7 @@ export function createFibonacciHeapWorld(cap, target) {
         key: new Float64Array(cap + 1), id: new Uint32Array(cap + 1),
         left: new Uint32Array(cap + 1), right: new Uint32Array(cap + 1),
         child: new Uint32Array(cap + 1), parent: new Uint32Array(cap + 1),
-        degree: new Uint32Array(cap + 1), mark: new Uint8Array(cap + 1),
+        degree: new Uint8Array(cap + 1), mark: new Uint8Array(cap + 1),
         pos: new Int32Array(cap), owner: new Uint32Array(cap + 1),
         bucket: new Uint32Array(blen), min: 0, n: 0, hid: 1, consumed: false, cap,
     };

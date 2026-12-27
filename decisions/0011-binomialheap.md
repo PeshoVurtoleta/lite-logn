@@ -121,3 +121,18 @@ each op declares its OWN band.
 - BINH_MAX_CAPACITY = 2^31 - 1 (named distinctly from BinaryHeap's identically-valued
   BH_MAX_CAPACITY to avoid a module-scope redeclaration; "the arithmetic caps it" -- Uint32
   slot indices + NIL = 0 + Uint32 orders).
+
+## Amendment 2026-12-26 (Q-N-D4 -- no parent column, byte orders)
+
+Maintainer ruling Q-N-D4 (a). Two column changes. Contents, return values, pop order and forest shape
+are the same as in 1.6.5 (field-by-field parity on seeded histories).
+
+- **The `_parent` column is gone.** `BinomialHeap` wrote it on a link, a push and a popMin, and no
+  operation read it. The surface is lean (D-BH1): there is no `decreaseKey` or `remove`, so nothing
+  ever walks from a node up to its parent. The arena now has five columns: `_key`, `_id`, `_child`,
+  `_sibling`, `_order`.
+- **`_order` is a `Uint8Array`.** A tree of order k has exactly 2^k nodes. A heap holds at most
+  2^31-1 nodes, so the order is at most 30. A byte is enough.
+
+In the BINH_MAX_CAPACITY sentence under Consequences, the "Uint32 orders" part no longer holds. The
+ceiling itself does: `Uint32` slot indices + `NIL = 0`.

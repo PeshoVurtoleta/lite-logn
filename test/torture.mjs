@@ -222,7 +222,7 @@ async function main() {
             sp.delete(5);
             tracker.track(sp, noopRelease, 7 * CYCLES + i, { audit: true });
             // A fresh BinomialHeap ARENA per cycle (two arena-sharing heaps melded then drained),
-            // then dropped. Same held-value contract: a BinomialHeap owns only its six typed-array
+            // then dropped. Same held-value contract: a BinomialHeap owns only its five typed-array
             // columns + a private NodePool (no external resource), so the no-op cleanup never
             // defeats finalization -- and melding one sibling into the other keeps both alive to be
             // reclaimed together (the arena is one graph of typed arrays).
@@ -755,7 +755,7 @@ async function main() {
     };
 
     // BinomialHeap: one out-of-loop standalone heap prefilled to capacity (its own arena).
-    // Each lane is a real hot op that MUST allocate zero bytes -- the six columns + the private
+    // Each lane is a real hot op that MUST allocate zero bytes -- the five columns + the private
     // NodePool are fixed at construction; the binary-carry unions (_pushUnion for push, _unionInto for
     // meld), the child-list reversal + root rescan in popMin, and the forest walk all use only
     // local scalars + slot indices, never a heap object.

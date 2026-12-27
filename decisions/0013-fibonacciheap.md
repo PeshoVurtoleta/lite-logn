@@ -139,3 +139,13 @@ decreaseKey (a long cascading cut).
   optimal-but-slower). Zero-GC proven by `node --expose-gc test/torture.mjs` (0 B/op on every
   lane incl. meld + cascade, gc major = 0, conservation across meld); `npm run test:perf` clean;
   `npm run witness` re-run 3-4x all ON-LINE via median-of-fits.
+
+## Amendment 2026-12-26 (Q-N-D4 -- a byte degree)
+
+Maintainer ruling Q-N-D4 (a). `_degree` is a `Uint8Array`, like `_mark` (it was `Uint32Array`). A node
+of degree k heads at least F(k+2) nodes, F = Fibonacci (the D-FH3 invariant). F(46) = 1836311903 fits
+in 2^31-1 nodes and F(47) = 2971215073 does not, so the degree is at most 44. A byte is enough.
+
+`_bucket` stays `Uint32Array`: its entries are slot indices, not degrees. The arena still has eight
+columns. Contents, return values, pop order and forest shape are the same as in 1.6.5 (field-by-field
+parity on seeded histories).

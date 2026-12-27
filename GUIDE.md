@@ -259,8 +259,8 @@ The default log2(n)-axis ops, cheapest per level first:
 | `PairingHeap.popMin` | 21.4 | 0.99 | 36 | an addressable mergeable PQ with O(1) meld + decreaseKey (Dijkstra / Prim) |
 | `SplayTree.get` | 27.3 | 0.98 | 28 | skewed / temporally-local access -- hot keys ride near the root (amortized) |
 | `PersistentSegTree.query` | 38.9 | 0.97 | 32 | immutable version history -- query any past version in O(log n) |
-| `BinomialHeap.popMin` | 44.8 | 0.98 | 32 | a lean mergeable PQ (O(log n) meld), no decrease-key |
-| `FibonacciHeap.popMin` | 45.3 | 0.98 | 45 | the textbook-optimal amortized bounds; slower wall-clock than PairingHeap |
+| `BinomialHeap.popMin` | 44.8 | 0.98 | 25 | a lean mergeable PQ (O(log n) meld), no decrease-key |
+| `FibonacciHeap.popMin` | 45.3 | 0.98 | 42 | the textbook-optimal amortized bounds; slower wall-clock than PairingHeap |
 
 On the **O(log^2 n) squared-log axis** the slope is ns per `(log2 n)^2` unit (not
 per level), so these do not sort into the ladder above: `Fenwick2D.update` 3.5 /

@@ -749,7 +749,7 @@ export function memberBytes(member, obj) {
     }
     if (member === 'BinomialHeap') {
         return obj._key.buffer.byteLength + obj._id.buffer.byteLength +
-            obj._parent.buffer.byteLength + obj._child.buffer.byteLength +
+            obj._child.buffer.byteLength +
             obj._sibling.buffer.byteLength + obj._order.buffer.byteLength +
             obj._pool._free.buffer.byteLength;
     }
@@ -757,7 +757,8 @@ export function memberBytes(member, obj) {
         return obj._key.buffer.byteLength + obj._id.buffer.byteLength +
             obj._parent.buffer.byteLength + obj._child.buffer.byteLength +
             obj._sibling.buffer.byteLength + obj._pos.buffer.byteLength +
-            obj._owner.buffer.byteLength + obj._pool._free.buffer.byteLength;
+            obj._owner.buffer.byteLength + obj._alias.buffer.byteLength +
+            obj._pool._free.buffer.byteLength;
     }
     if (member === 'FibonacciHeap') {
         return obj._key.buffer.byteLength + obj._id.buffer.byteLength +
@@ -765,6 +766,7 @@ export function memberBytes(member, obj) {
             obj._child.buffer.byteLength + obj._parent.buffer.byteLength +
             obj._degree.buffer.byteLength + obj._mark.buffer.byteLength +
             obj._pos.buffer.byteLength + obj._owner.buffer.byteLength +
+            obj._alias.buffer.byteLength +
             obj._bucket.buffer.byteLength + obj._pool._free.buffer.byteLength;
     }
     if (member === 'Fenwick2D') return obj._t.buffer.byteLength;

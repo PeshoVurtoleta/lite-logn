@@ -3853,11 +3853,12 @@ export class SplayTree {
 
 /**
  * Max BinomialHeap capacity: `0x7FFFFFFF` (2^31 - 1). Every node is addressed by a slot
- * INDEX in the shared, pointer-free `Uint32Array` forest columns (`_parent` / `_child` /
- * `_sibling` / `_order`) over a private free-list (NodePool); an index must fit an unsigned
- * 32-bit word, and `NIL = 0` reserves slot 0 so live slots run [1, capacity]. The index
- * arithmetic (Uint32 slot indices + `NIL = 0` + Uint32 orders), not the byte count, is the
- * hard ceiling -- the same "the arithmetic caps it" reasoning as the array-embedded members.
+ * INDEX in the shared, pointer-free `Uint32Array` link columns (`_child` / `_sibling`)
+ * over a private free-list (NodePool); an index must fit an unsigned 32-bit word, and
+ * `NIL = 0` reserves slot 0 so live slots run [1, capacity]. The index arithmetic (Uint32
+ * slot indices + `NIL = 0`), not the byte count, is the hard ceiling -- the same "the
+ * arithmetic caps it" reasoning as the array-embedded members. The orders set no ceiling: a
+ * tree of order k has exactly 2^k nodes, so order <= 30 here and a Uint8 holds it.
  * (This is the value the plan calls BH_MAX_CAPACITY; it is named distinctly to avoid a
  * module-scope redeclaration of BinaryHeap's identically-valued constant.)
  */
@@ -3894,11 +3895,12 @@ const BINH_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
  * Storage (allocated once per arena, sized to capacity + 1; slot 0 reserved NIL):
  *   - `_key` Float64Array  -- the priority key at each node slot.
  *   - `_id`  Uint32Array   -- the opaque payload id at each node slot.
- *   - `_parent` / `_child` / `_sibling` Uint32Array -- the forest links (NIL = 0):
+ *   - `_child` / `_sibling` Uint32Array -- the forest links (NIL = 0; no parent link):
  *     `_child` points at a node's HIGHEST-order child, `_sibling` chains a child list
  *     in DECREASING order (so reversing it on popMin yields an increasing root list)
  *     and chains the root list in INCREASING order.
- *   - `_order` Uint32Array -- the binomial order (degree) of the tree rooted at slot.
+ *   - `_order` Uint8Array -- the binomial order (degree) of the tree rooted at slot; a tree
+ *     of order k has exactly 2^k nodes, so order <= 30 at the maximum capacity.
  *   - `_pool` NodePool     -- the shared free-list handing out slot indices [1, cap].
  * Per-heap scalars: `_head` (root-list head, NIL = 0), `_min` (cached extreme root,
  * NIL = 0), `_n` (size), `_consumed` (dead-after-meld flag).
@@ -3934,10 +3936,9 @@ export class BinomialHeap {
         this._cap = capacity;                          // shared-arena node budget
         this._key = new Float64Array(capacity + 1);    // key at each node slot
         this._id = new Uint32Array(capacity + 1);      // opaque payload id at each node slot
-        this._parent = new Uint32Array(capacity + 1);  // parent slot; NIL = 0
         this._child = new Uint32Array(capacity + 1);   // highest-order child slot; NIL = 0
         this._sibling = new Uint32Array(capacity + 1); // next sibling / next root; NIL = 0
-        this._order = new Uint32Array(capacity + 1);   // binomial order (degree) at slot
+        this._order = new Uint8Array(capacity + 1);    // binomial order (degree) at slot; <= 30
         this._pool = new NodePool(capacity);           // shared free-list over slots [1, capacity]
         this._isMin = (k === 'min');                   // ctor-cached hot-compare polarity
         this._kind = k;                                // frozen 'min' | 'max'
@@ -3980,7 +3981,7 @@ export class BinomialHeap {
         const h = Object.create(BinomialHeap.prototype);
         h._cap = src._cap;
         h._key = src._key; h._id = src._id;
-        h._parent = src._parent; h._child = src._child;
+        h._child = src._child;
         h._sibling = src._sibling; h._order = src._order;
         h._pool = src._pool;
         h._isMin = src._isMin; h._kind = src._kind;
@@ -4016,7 +4017,7 @@ export class BinomialHeap {
         const slot = this._pool.alloc();
         if (slot === 0) return this._full();
         this._key[slot] = key; this._id[slot] = id;
-        this._parent[slot] = 0; this._child[slot] = 0; this._sibling[slot] = 0; this._order[slot] = 0;
+        this._child[slot] = 0; this._sibling[slot] = 0; this._order[slot] = 0;
         // Maintain the cached extreme root: an empty heap, or a new strictly-extreme key.
         if (this._min === 0 || (this._isMin ? key < this._key[this._min] : key > this._key[this._min])) {
             this._min = slot;
@@ -4038,7 +4039,7 @@ export class BinomialHeap {
         if (this._consumed) return this._badConsumed();
         const min = this._min;
         if (min === 0) return undefined; // empty
-        const S = this._sibling, C = this._child, P = this._parent;
+        const S = this._sibling, C = this._child;
         // 1. unlink the extreme root from the root list.
         let prev = 0, r = this._head;
         while (r !== min) { prev = r; r = S[r]; }
@@ -4049,13 +4050,12 @@ export class BinomialHeap {
         while (c !== 0) {
             const nextC = S[c];
             S[c] = childHead;
-            P[c] = 0;
             childHead = c;
             c = nextC;
         }
         // 3. free the extreme slot (its links are dead now), then union the two lists.
         const outId = this._id[min];
-        C[min] = 0; S[min] = 0; P[min] = 0; this._order[min] = 0;
+        C[min] = 0; S[min] = 0; this._order[min] = 0;
         this._pool.free(min);
         this._n--;
         this._version = (this._version + 1) | 0; // S5
@@ -4168,10 +4168,9 @@ export class BinomialHeap {
 
     /**
      * @private make node `y` (the loser) a child of node `z` (the winner): both have
-     * equal order; `z`'s order grows by one. Four link writes, zero temporaries.
+     * equal order; `z`'s order grows by one. Two link writes + the order, zero temporaries.
      */
     _link(y, z) {
-        this._parent[y] = z;
         this._sibling[y] = this._child[z];
         this._child[z] = y;
         this._order[z]++;
@@ -5043,7 +5042,8 @@ const FH_LOG2_PHI = 0.6942419136306173; // Math.log2((1 + Math.sqrt(5)) / 2)
  *   - `_left` / `_right` Uint32Array -- the CIRCULAR doubly-linked list at this node's level.
  *   - `_child` Uint32Array  -- an arbitrary child (NIL = 0); its siblings ring it circularly.
  *   - `_parent` Uint32Array -- the parent (NIL = 0 for a root).
- *   - `_degree` Uint32Array -- the child count of this node.
+ *   - `_degree` Uint8Array -- the child count of this node; a node of degree k heads a subtree
+ *     of >= F(k + 2) nodes (F = Fibonacci), so degree <= 44 at the maximum capacity.
  *   - `_mark` Uint8Array    -- 1 iff this node has lost a child since it last became a child.
  *   - `_pos` Int32Array(capacity) -- ARENA-WIDE reverse map id -> slot; -1 == absent.
  *   - `_owner` Uint32Array  -- per-slot owning-heap id (0 = free slot).
@@ -5089,7 +5089,7 @@ export class FibonacciHeap {
         this._right = new Uint32Array(slots);          // circular next; self = singleton
         this._child = new Uint32Array(slots);          // an arbitrary child; NIL = 0
         this._parent = new Uint32Array(slots);         // parent; NIL = 0 (root)
-        this._degree = new Uint32Array(slots);         // child count
+        this._degree = new Uint8Array(slots);          // child count; <= 44
         this._mark = new Uint8Array(slots);            // lost-a-child bit (1 = marked)
         this._pos = new Int32Array(capacity);          // ARENA-WIDE id -> slot; -1 == absent
         this._pos.fill(-1);                            // slot 0 is a valid slot: null is not zero

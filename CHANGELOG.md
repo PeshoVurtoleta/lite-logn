@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `BinomialHeap` and `FibonacciHeap` use less memory. The behaviour is the same as in 1.6.5: contents,
+  return values, pop order and forest shape.
+- `BinomialHeap`: 32 -> 25 bytes per slot (2,097,180 -> 1,638,421 bytes at capacity 65536). The
+  `_parent` column is gone: no operation read it. This private field no longer exists. `_order` is now
+  a `Uint8Array` (at most 30).
+- `FibonacciHeap`: 45 -> 42 bytes per slot (2,949,269 -> 2,752,658 bytes at capacity 65536). `_degree`
+  is now a `Uint8Array` (at most 44).
+- Speed was not measured.
+
+### Testing
+
+- New `test/HeapColumns.test.mjs` (17 tests). It gates the exact columns, types and bytes of both heaps,
+  their arena views, and the benchmark's byte count. Seeded histories are compared with a JS-array
+  model and, field by field, with the 1.6.5 build. It checks the bounds that make a byte enough, and
+  that 1000 fill cycles retain no slot and no byte. Without git history the two 1.6.5 comparisons skip.
+- The demo allocation gate now runs its child with allocation-site pretenuring off. Without that, its
+  control could read 0 scavenges, on 1.6.5 too.
+
+### Docs
+
+- Correction: the README memory table left out the 8-byte `_alias` array of `PairingHeap` and
+  `FibonacciHeap`. It counts it now. `PairingHeap` itself did not change (2,359,332 bytes).
+- README: removed "the steepest store" from the `FibonacciHeap` row. `SkipList` uses more.
+- `demo/DEMO.md`: `_parent` removed from the `BinomialHeap` snapshot fields.
+
 ## [1.6.5] - 2026-12-26
 
 ### Fixed
