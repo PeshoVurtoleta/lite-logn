@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.6] - 2026-12-28
+
 ### Fixed
 
 - `BinaryHeap.build` and `QuadHeap.build`: a negative `length`, or a fractional one below the capacity,
@@ -32,10 +34,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Testing
 
-- New `test/HeapColumns.test.mjs` (17 tests). It gates the exact columns, types and bytes of both heaps,
-  their arena views, and the benchmark's byte count. Seeded histories are compared with a JS-array
-  model and, field by field, with the 1.6.5 build. It checks the bounds that make a byte enough, and
-  that 1000 fill cycles retain no slot and no byte. Without git history the two 1.6.5 comparisons skip.
+- New `test/HeapColumns.test.mjs` (17 tests). It gates the exact columns, types and bytes of
+  `BinomialHeap` and `FibonacciHeap`, their arena views, and the benchmark's byte count. Seeded histories
+  are compared with a JS-array model and, field by field, with the 1.6.5 build. It checks the bounds that
+  make a byte enough, and that 1000 fill cycles retain no slot and no byte. Without git history the two
+  1.6.5 comparisons skip.
 - The demo allocation gate now runs its child with allocation-site pretenuring off. Without that, its
   control could read 0 scavenges, on 1.6.5 too.
 - Five more gates that count scavenges run with it off too: `test:perf:kinds`, `test:perf:noinline`,
@@ -46,14 +49,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   case (`test/perf/Harness.test.mjs`, 52 -> 60 tests). No result, budget or cell count of those gates
   changed.
 - `test/BuildLength.test.mjs` covers `BinaryHeap.build` and `QuadHeap.build` too (34 -> 70 tests). On
-  the previous `LogN.js`, 16 of the 70 fail. 22 of 24 mutants of the new check fail the file; the two
-  survivors re-read `ids.length` in the heapify loop only.
+  `LogN.js` at commit 403197b, before the check, 16 of the 70 fail. 22 of 24 mutants of the new check fail
+  the file; the two survivors re-read `ids.length` in the heapify loop only.
 - `test/QuadHeap.test.mjs` (55 -> 56 tests) has a rejected `build` with a bad length.
-- The two source-text pins of the heap classes moved: `test/BinaryHeapPin.test.mjs` (11 -> 14 tests)
-  and `test/HeapAB.test.mjs` (77 -> 80 tests, one of them for the flag above). They now also check that
-  everything outside `build` is still the text of 1.5.4 (`BinaryHeap`) and of the build the speed
-  tables measured (both heaps).
-  `test/tools/CutBuild.mjs` is new: it cuts `build` out of a class text for both.
+- The two source-text pins of `BinaryHeap` and `QuadHeap` moved: `test/BinaryHeapPin.test.mjs` (11 -> 14
+  tests) and `test/HeapAB.test.mjs` (77 -> 80 tests, one of them for the flag above). They now also check
+  that everything outside `build` is still the text of 1.5.4 (`BinaryHeap`) and of the build the speed
+  tables measured (both heaps). `test/tools/CutBuild.mjs` is new: it cuts `build` out of a class text for
+  both.
+- `npm test` now runs 1758 tests, 1698 before (measured by the gate run of 2026-12-28 on the files of
+  commit b5dd4b7, 1758 pass, 0 fail).
 
 ### Docs
 
@@ -61,6 +66,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `FibonacciHeap`. It counts it now. `PairingHeap` itself did not change (2,359,332 bytes).
 - README: removed "the steepest store" from the `FibonacciHeap` row. `SkipList` uses more.
 - `demo/DEMO.md`: `_parent` removed from the `BinomialHeap` snapshot fields.
+- README and the header comment of `LogN.js`: they said that earlier members stay as they are. Fixes change
+  them in place, and both say so now.
+- README bundle sizes measured again on 1.6.6 (2026-12-28, Node v26.8.2, esbuild 0.28.2): 25,321 B gzip
+  for every export. The table still had the 1.5.4 sizes (23,960 B for every export), from before `QuadHeap`.
 
 ## [1.6.5] - 2026-12-26
 
@@ -1768,7 +1777,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.5...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.6...HEAD
+[1.6.6]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.5...v1.6.6
 [1.6.5]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...v1.6.5
 [1.6.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...v1.6.4
 [1.6.3]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.2...v1.6.3

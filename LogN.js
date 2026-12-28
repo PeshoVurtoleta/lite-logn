@@ -6,8 +6,8 @@
  *
  * The roster is 20 independent members (no shared mutable module state), so a
  * bundler that imports one drops the others (`sideEffects: false`). Members land
- * append-only, leaving this header and the `VERSION` const the only prior lines
- * that ever change:
+ * append-only, each in its own class; later fixes change prior members in place.
+ * The roster:
  *   1.  BinaryHeap     -- array-embedded O(log n) push / pop min|max heap + a
  *                         reverse-index map for O(log n) changeKey / remove by id.
  *   2.  Fenwick / BIT  -- O(log n) point-update AND prefix-sum via the `i & -i` walk.
@@ -55,7 +55,7 @@
  */
 
 /** Package version. One of the three version sites (package.json / VERSION / llms.txt). */
-export const VERSION = '1.6.5';
+export const VERSION = '1.6.6';
 
 // --- members land here, append-only, one tree-shakeable class each -----------
 // BinaryHeap        -- indexed O(log n) min|max heap  (BELOW)

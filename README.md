@@ -19,7 +19,7 @@ Almost no JavaScript data-structure library ships the evidence that its Big-O cl
 
 lite-logn is the O(log n) sibling of [`@zakkster/lite-o1`](https://www.npmjs.com/package/@zakkster/lite-o1). lite-o1 proves a FLAT ops/ms line on a log-x axis (the constant -- slope ~ 0); lite-logn proves a STRAIGHT line on that same axis (one added level per doubling of `n` -- slope > 0, within a per-member band). The gate SHAPE differs; the discipline is identical: zero allocation on every hot path and a witness that turns "trust me, it is O(log n)" into a straight line you can see, with a foil that leaves it.
 
-**v1.5.0 ships twenty members: BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree and EulerTourTree.** Members land one per session, each append-only so prior members stay byte-identical. The planned roster below fills in per release.
+**v1.5.0 ships twenty members: BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree and EulerTourTree.** Members land one per session, each append-only; later fixes change prior members in place. The planned roster below fills in per release.
 
 ```bash
 npm install @zakkster/lite-logn
@@ -100,7 +100,7 @@ lite-logn ships the O(log n) structures that matter with the allocation removed 
 
 ## The roster
 
-One member per session, each landing append-only (prior members stay byte-identical). At v1.5.0, twenty members -- BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree and EulerTourTree -- are shipped.
+One member per session, each landing append-only (later fixes change prior members in place). At v1.5.0, twenty members -- BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree and EulerTourTree -- are shipped.
 
 | Member | Version | Status | Shape | Hot ops |
 | --- | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ npm run bench:report     # the above, then benchmark/report.html (hand-rolled in
 npm run bench:disclose   # random-access curve 2^14 -> 1e7 beyond the gated window (REPORTED, not gated)
 ```
 
-Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 summaries were re-checked on a post-C6 `npm run bench:report` run (2026-12-06, Node v26.8.2, one run, host quiet at start) and hold for all twenty members, the five heaps included; the D1 table is the witness gate's median-of-N fits, not that run; the D5 table is from that run. Every inapplicable cell is the string `n/a` (never a numeric 0); a 0 that appears is a measurement, not a placeholder (D6's `0 B/op` -- a best-pass net heap delta under 1 B/op -- and its major-GC count). The `QuadHeap.pop` row of D1 is from the 26-row strict witness run of 2026-12-07 (Node v26.8.2, one run, quiet lock QUIET, load1 1.55 at start and 1.35 at end against a baseline of 1.34); its band is the median slope 8.8759 of a 15-fit calibration run of the same day x `[0.6, 1.4]`, on a host that was QUIET at the start only (load1 2.25 at start, 2.99 at end). No `npm run bench:report` has run since the preset was added, so D2 / D5 / D6 / D7 / D8 carry no figure for the preset row yet.
+Numbers below are one run on an Apple M4 Pro (arm64), Node v26 -- machine-specific, reproducible from a fixed seed (`0x9e3779b1`). The D2 / D6 / D7 / D8 summaries were re-checked on a post-C6 `npm run bench:report` run (2026-12-06, Node v26.8.2, one run, host quiet at start) and hold for all twenty members, the five heaps included; the D1 table is the witness gate's median-of-N fits, not that run; the D5 table is byte counts measured again on 1.6.6 (2026-12-28, one run, Node v26.8.2, esbuild 0.28.2). Every inapplicable cell is the string `n/a` (never a numeric 0); a 0 that appears is a measurement, not a placeholder (D6's `0 B/op` -- a best-pass net heap delta under 1 B/op -- and its major-GC count). The `QuadHeap.pop` row of D1 is from the 26-row strict witness run of 2026-12-07 (Node v26.8.2, one run, quiet lock QUIET, load1 1.55 at start and 1.35 at end against a baseline of 1.34); its band is the median slope 8.8759 of a 15-fit calibration run of the same day x `[0.6, 1.4]`, on a host that was QUIET at the start only (load1 2.25 at start, 2.99 at end). No `npm run bench:report` has run since the preset was added, so D2 / D5 / D6 / D7 / D8 carry no figure for the preset row yet.
 
 ### D1 -- the O(log n) Witness fit (per gated op-row)
 
@@ -251,30 +251,30 @@ The overhead-x load-factor curve RISES as load falls for the heap + pointer-node
 
 ### D5 -- bundle size + tree-shaking (esbuild min + gzip)
 
-A single-member import must be `< 40%` of the all-member import. All twenty clear it comfortably against the full twenty-member bundle (`23,960 B` gzip): the heaviest lone members (EulerTourTree at `0.134`, FibonacciHeap at `0.121`) stay well under the floor, the lightest (MergeSortTree) is `0.046`, and every single-member import is far below `0.40`. Every single-member import drops the vast majority of the code.
+A single-member import must be `< 40%` of the all-member import. All twenty clear it comfortably against the bundle of every export (`25,321 B` gzip): the heaviest lone members (EulerTourTree at `0.127`, FibonacciHeap at `0.115`) stay well under the floor, the lightest (MergeSortTree) is `0.043`, and every single-member import is far below `0.40`. Every single-member import drops the vast majority of the code.
 
 | member | single gz (B) | all gz (B) | ratio | `< 40%`? |
 | --- | --- | --- | --- | --- |
-| BinaryHeap | 1,580 | 23,960 | 0.066 | yes |
-| Fenwick | 1,565 | 23,960 | 0.065 | yes |
-| SegmentTree | 1,491 | 23,960 | 0.062 | yes |
-| SkipList | 1,586 | 23,960 | 0.066 | yes |
-| Treap | 2,159 | 23,960 | 0.090 | yes |
-| Scapegoat | 1,939 | 23,960 | 0.081 | yes |
-| MinMaxHeap | 1,378 | 23,960 | 0.058 | yes |
-| SplayTree | 1,481 | 23,960 | 0.062 | yes |
-| BinomialHeap | 1,979 | 23,960 | 0.083 | yes |
-| PairingHeap | 2,486 | 23,960 | 0.104 | yes |
-| FibonacciHeap | 2,910 | 23,960 | 0.121 | yes |
-| Fenwick2D | 1,659 | 23,960 | 0.069 | yes |
-| SegmentTree2D | 1,898 | 23,960 | 0.079 | yes |
-| SortedArray | 1,293 | 23,960 | 0.054 | yes |
-| PersistentSegTree | 1,944 | 23,960 | 0.081 | yes |
-| MergeSortTree | 1,101 | 23,960 | 0.046 | yes |
-| WaveletTree | 2,732 | 23,960 | 0.114 | yes |
-| CartesianTree | 1,177 | 23,960 | 0.049 | yes |
-| LinkCutTree | 1,631 | 23,960 | 0.068 | yes |
-| EulerTourTree | 3,221 | 23,960 | 0.134 | yes |
+| BinaryHeap | 1,602 | 25,321 | 0.063 | yes |
+| Fenwick | 1,565 | 25,321 | 0.062 | yes |
+| SegmentTree | 1,491 | 25,321 | 0.059 | yes |
+| SkipList | 1,586 | 25,321 | 0.063 | yes |
+| Treap | 2,160 | 25,321 | 0.085 | yes |
+| Scapegoat | 1,940 | 25,321 | 0.077 | yes |
+| MinMaxHeap | 1,407 | 25,321 | 0.056 | yes |
+| SplayTree | 1,489 | 25,321 | 0.059 | yes |
+| BinomialHeap | 2,042 | 25,321 | 0.081 | yes |
+| PairingHeap | 2,486 | 25,321 | 0.098 | yes |
+| FibonacciHeap | 2,909 | 25,321 | 0.115 | yes |
+| Fenwick2D | 1,660 | 25,321 | 0.066 | yes |
+| SegmentTree2D | 1,898 | 25,321 | 0.075 | yes |
+| SortedArray | 1,299 | 25,321 | 0.051 | yes |
+| PersistentSegTree | 1,946 | 25,321 | 0.077 | yes |
+| MergeSortTree | 1,101 | 25,321 | 0.043 | yes |
+| WaveletTree | 2,702 | 25,321 | 0.107 | yes |
+| CartesianTree | 1,176 | 25,321 | 0.046 | yes |
+| LinkCutTree | 1,631 | 25,321 | 0.064 | yes |
+| EulerTourTree | 3,221 | 25,321 | 0.127 | yes |
 
 ### D6 -- GC pressure (the 0 B/op gate as a curve, per op-row)
 
@@ -299,7 +299,7 @@ The members' gated op-rows report **0 B/op** across the `n = 1e3..1e6` sweep, wi
 
 | Export | Type | Value | Meaning |
 | --- | --- | --- | --- |
-| `VERSION` | `string` | `'1.6.5'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
+| `VERSION` | `string` | `'1.6.6'` | The package version. One of the three version sites (package.json / `LogN.js` `VERSION` const / `llms.txt`), kept in lockstep and enforced in review. |
 
 ### BinaryHeap
 
@@ -1323,7 +1323,7 @@ Gated witness numbers (this machine, shared R^2 floor 0.958): BinaryHeap `pop` R
 
 ## Testing
 
-`node:test` only, zero runtime deps. `npm test` runs 1698 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
+`node:test` only, zero runtime deps. `npm test` runs 1758 tests -- the per-member contract, boundary, and fuzz-vs-oracle suites plus the cross-member `QaAudit` block; the torture, witness, perf-gate, KIND-crossed allocation, and demo harnesses run under their own scripts (below).
 
 - `npm test` -- per-member contract + boundary + fuzz-vs-oracle suites, plus the cross-member `QaAudit` block (VERSION trinity, author-spelling guard, ASCII-only source, the six-file pack).
 - `npm run torture` -- `node --expose-gc test/torture.mjs`: 0 B/op on every hot path, `gc major = 0`, leak tracker `size 0/0`.
