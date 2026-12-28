@@ -5,8 +5,8 @@
  *
  * The Kinds gate (Kinds.mjs / Kinds.test.mjs / Lanes.mjs) is code too. This file proves
  * its boundary behavior with scratch lanes whose box count is KNOWN (they box the way
- * the G3 teeth do and never touch LogN.js), injected through the default-off
- * LOGN_INJECT hook (fixtures/HarnessInject.mjs), plus a fake shard
+ * the G3 teeth do; one allocates literals instead; none touches LogN.js), injected
+ * through the default-off LOGN_INJECT hook (fixtures/HarnessInject.mjs), plus a fake shard
  * (fixtures/FakeShard.mjs) run through Lanes.mjs's default-off LOGN_LANES_SELFTEST hook.
  *
  *   (a) a lane that boxes once per op, normal shard, no BOUNDARY entry     -> RED
@@ -15,9 +15,13 @@
  *   (d) a stale BOUNDARY entry (k >= 1, reads 0) fails the stale check
  *   (e) a shard missing CALIB / CALIBEND, emitting 0 lanes or the wrong count -> Lanes fails
  *   (f) an ni- shard without --max-inlined-bytecode-size=0 fails its flag assert
- *   (g) a shard without the pinned semi-space fails its flag assert
+ *   (g) a shard without the pinned semi-space, with concurrent recompilation or with
+ *       allocation-site pretenuring fails its flag assert
  *   (h) a B1 that drifts more than DRIFT_GUARD (15% at kMax=2) across the shard fails
- * plus static checks of the S7k budget math and of the G-EXIT record against the registry.
+ *   (m) a lane that allocates an object and an array literal per op and keeps them alive
+ *       for a while -> RED (reads about 0 when allocation-site pretenuring is on, LEDGER #82)
+ * plus static checks of the S7k budget math and of the G-EXIT record against the registry, and
+ * the flag handling of the torture re-exec (`--bootstrap-only`).
  *
  * Every child is spawned up front, in parallel; the tests are assertions over the output.
  * REPO-ONLY dev infra: not in package.json files[].
@@ -38,6 +42,8 @@ import { computeDiff } from './RedDiff.mjs';
 // that predates them: a revert check then fails the twin tests below one by one, by name, instead of
 // failing the whole file at import.
 import * as KINDS from './Kinds.mjs';
+// Flags.mjs is read through its namespace for the same reason (pretenuringOff, stripTorturePins).
+import * as FLAGS from './Flags.mjs';
 import * as LOGN from '../../LogN.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -51,7 +57,8 @@ const MAXS = '--max-semi-space-size=4';
 const MINS = '--min-semi-space-size=4';
 const NCR = '--no-concurrent-recompilation';
 const NOINL = '--max-inlined-bytecode-size=0';
-const PIN = [MAXS, MINS, NCR];
+const NASP = '--no-allocation-site-pretenuring';
+const PIN = [MAXS, MINS, NCR, NASP];
 
 function run(args, env, timeoutMs) {
     return new Promise((resolve) => {
@@ -114,20 +121,25 @@ function lanes(mode, extraEnv) {
 
 // ---- spawn everything in parallel -------------------------------------------
 const [
-    sMain, sStale, sDrift, sDefer, sTwin, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNiOverride,
+    sMain, sStale, sDrift, sDefer, sTwin, sRing, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNoNasp,
+    sNaspOverride, sNiOverride,
     lOk, lNoCalib, lNoEnd, lZero, lShort, lLong, lExit1, lLeak,
-    tUnderscore, tMarkerGuard,
+    tUnderscore, tMarkerGuard, tSemiOnly, tSemiMarker, tAllMarker, tLateOn,
 ] = await Promise.all([
     shard('inj', PIN),
     shard('inj-stale', PIN),
     shard('inj-drift', PIN),
     shard('inj-defer', PIN),
     shard('inj-twin', PIN),
+    shard('inj-ring', PIN),
     shard('ni-inj', [...PIN, NOINL]),
     shard('ni-inj', PIN),
-    shard('inj-tiny', [MAXS, NCR]),
-    shard('inj-tiny', [MINS, NCR]),
-    shard('inj-tiny', [MAXS, MINS]),
+    // each of these four drops exactly ONE flag of PIN
+    shard('inj-tiny', [MAXS, NCR, NASP]),
+    shard('inj-tiny', [MINS, NCR, NASP]),
+    shard('inj-tiny', [MAXS, MINS, NASP]),
+    shard('inj-tiny', [MAXS, MINS, NCR]),
+    shard('inj-tiny', [...PIN, '--allocation_site_pretenuring']),
     shard('ni-inj', [...PIN, NOINL, '--max-inlined-bytecode-size=460']),
     lanes('ok'),
     lanes('nocalib'),
@@ -145,6 +157,14 @@ const [
     // torture recursion guard: a child that is STILL unpinned with the marker set must
     // fail closed (exit 1), never re-exec again.
     run(['--expose-gc', TORTURE], { LOGN_TORTURE_REEXEC: '1' }, 30000),
+    // the semi-space pins alone (what `npm run torture` passes): one re-exec adds the third flag.
+    run(['--expose-gc', MINS, MAXS, TORTURE, '--bootstrap-only'], {}, 30000),
+    // the same flags in a process that already carries the marker: fail closed, no second re-exec.
+    run(['--expose-gc', MINS, MAXS, TORTURE, '--bootstrap-only'], { LOGN_TORTURE_REEXEC: '1' }, 30000),
+    // all three flags + the marker: exit 3 shows it never tried to re-exec (that path exits 1 here).
+    run(['--expose-gc', MINS, MAXS, NASP, TORTURE, '--bootstrap-only'], { LOGN_TORTURE_REEXEC: '1' }, 30000),
+    // a later underscore-spelled override turns pretenuring back on: the re-exec must strip it.
+    run(['--expose-gc', MINS, MAXS, NASP, '--allocation_site_pretenuring', TORTURE, '--bootstrap-only'], {}, 30000),
 ]);
 
 // The bootstrap probe is gated on the argv TOKEN, not an env var, and it MUST NOT be able
@@ -152,7 +172,7 @@ const [
 // no --bootstrap-only) must ignore the env, run the full gate (G9 line present), and exit 1
 // on 1.3.0 -- never exit 0 in under a second. Run sequentially (not in the parallel batch)
 // so its CPU load cannot perturb the timing-sensitive injected shards above.
-const tEnvIgnored = await run(['--expose-gc', MINS, MAXS, TORTURE],
+const tEnvIgnored = await run(['--expose-gc', MINS, MAXS, NASP, TORTURE],
     { LOGN_TORTURE_BOOTSTRAP_ONLY: '1' }, 420000);
 
 // ---- hook hygiene -----------------------------------------------------------
@@ -285,6 +305,17 @@ test('(l) an untwinned lane gets no twin test; twin failures alone (no RED row) 
     assert.notEqual(sTwin.code, 0);
 });
 
+// ---- (m) literals that stay alive for a while (LEDGER #82) --------------------
+test('(m) an object + an array literal per op, kept in a 2^17-slot ring -> RED at ZERO, >= 8 x B1', () => {
+    const l = expectLane(sRing, 'Inj.ringLit', 'FAIL', 0);
+    assert.equal(l.budget, 2);
+    const B1 = num(sRing.calib, 'B1');
+    assert.ok(B1 >= 8, 'B1=' + B1);
+    // a 1024-slot ring, which cannot show the missing flag, reads under 8 x B1
+    assert.ok(l.scav >= 8 * B1, 'ringLit read ' + l.scav + ' scavenges at B1=' + B1);
+    assert.notEqual(sRing.code, 0);
+});
+
 // ---- (e) Lanes.mjs integrity checks (fake shard) ----------------------------
 test('(e) control: a well-formed fake shard passes Lanes.mjs', () => {
     assert.equal(lOk.code, 0, lOk.out + lOk.err);
@@ -341,6 +372,27 @@ test('(g) shard without --max-semi-space-size=4 fails its flag assert', () => {
 test('(g) shard without --no-concurrent-recompilation fails its flag assert', () => {
     assert.equal(tapOf(sNoNcr, 'flags:'), false);
     assert.notEqual(sNoNcr.code, 0);
+});
+test('(g) shard without --no-allocation-site-pretenuring fails its flag assert', () => {
+    assert.equal(tapOf(sNoNasp, 'flags:'), false);
+    assert.notEqual(sNoNasp.code, 0);
+});
+test('(g+) shard whose pretenuring-off flag is overridden by a later underscore spelling fails its flag assert', () => {
+    assert.equal(tapOf(sNaspOverride, 'flags:'), false);
+    assert.notEqual(sNaspOverride.code, 0);
+});
+test('(g) pretenuringOff reads the EFFECTIVE value in both spellings; absent or `=false` is not off', () => {
+    const off = (...argv) => FLAGS.pretenuringOff(FLAGS.parseFlags(argv));
+    assert.equal(off(), false, 'absent');
+    assert.equal(off(MAXS, MINS, NCR), false, 'absent beside the other flags');
+    assert.equal(off('--no-allocation-site-pretenuring'), true, 'dashes');
+    assert.equal(off('--no_allocation_site_pretenuring'), true, 'underscores');
+    assert.equal(off('--no-allocation-site-pretenuring', '--allocation_site_pretenuring'), false, 'off, then on');
+    assert.equal(off('--allocation-site-pretenuring', '--no_allocation_site_pretenuring'), true, 'on, then off');
+    assert.equal(off('--allocation-site-pretenuring=false'), false, '=false');
+    // the re-exec strip drops the flag in every spelling, and only the flag's own token
+    assert.deepEqual(FLAGS.stripTorturePins(['--no-allocation-site-pretenuring', '7', '--allocation_site_pretenuring',
+        '--no_allocation_site_pretenuring', NCR, '--max_semi_space_size', '8', MINS]), ['7', NCR]);
 });
 // Adversarial: V8 takes the LAST occurrence of a flag. A later
 // --max-inlined-bytecode-size=460 silently re-enables inlining while the textual
@@ -587,6 +639,26 @@ test('torture: a still-unpinned child with the recursion marker set fails closed
     assert.equal(tMarkerGuard.timedOut, false, 'marker guard LOOPED (timeout):\n' + tMarkerGuard.err);
     assert.equal(tMarkerGuard.code, 1, 'expected exit 1, got ' + tMarkerGuard.code);
     assert.match(tMarkerGuard.err, /\[lite-logn\] torture: FAIL -- new-space still unpinned/);
+});
+test('torture: the semi-space pins alone re-exec to a pinned child with pretenuring off (sentinel 3)', () => {
+    assert.equal(tSemiOnly.timedOut, false, 'torture re-exec LOOPED (timeout):\n' + tSemiOnly.err);
+    assert.equal(tSemiOnly.code, 3, 'expected the bootstrap sentinel 3, got ' + tSemiOnly.code + '\n' + tSemiOnly.err);
+    assert.match(tSemiOnly.out, /BOOTSTRAP pinned=true pretenuring=off/, tSemiOnly.out);
+});
+test('torture: pinned but with pretenuring on and the recursion marker set fails closed (exit 1, no loop)', () => {
+    assert.equal(tSemiMarker.timedOut, false, 'marker guard LOOPED (timeout):\n' + tSemiMarker.err);
+    assert.equal(tSemiMarker.code, 1, 'expected exit 1, got ' + tSemiMarker.code + '\n' + tSemiMarker.out);
+    assert.match(tSemiMarker.err, /\[lite-logn\] torture: FAIL -- allocation-site pretenuring still on/);
+});
+test('torture: all three flags and the marker set -> no re-exec (sentinel 3)', () => {
+    assert.equal(tAllMarker.timedOut, false, tAllMarker.err);
+    assert.equal(tAllMarker.code, 3, 'expected the sentinel 3, got ' + tAllMarker.code + '\n' + tAllMarker.err);
+    assert.match(tAllMarker.out, /BOOTSTRAP pinned=true/, tAllMarker.out);
+});
+test('torture: a later --allocation_site_pretenuring is stripped; the child has pretenuring off (sentinel 3)', () => {
+    assert.equal(tLateOn.timedOut, false, 'torture re-exec LOOPED (timeout):\n' + tLateOn.err);
+    assert.equal(tLateOn.code, 3, 'expected the bootstrap sentinel 3, got ' + tLateOn.code + '\n' + tLateOn.err);
+    assert.match(tLateOn.out, /BOOTSTRAP pinned=true pretenuring=off/, tLateOn.out);
 });
 test('torture: LOGN_TORTURE_BOOTSTRAP_ONLY env is IGNORED -- a real run still measures (G9 present)', () => {
     assert.equal(tEnvIgnored.timedOut, false, 'torture did not finish in time:\n' + tEnvIgnored.err);

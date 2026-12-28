@@ -1,9 +1,11 @@
 /**
- * @zakkster/lite-logn -- the length door of MinMaxHeap.build and SortedArray.build (#79), node:test.
+ * @zakkster/lite-logn -- the length door of MinMaxHeap.build and SortedArray.build (#79) and of
+ * BinaryHeap.build and QuadHeap.build (BHQ-LEN), node:test.
  *
  * GATES: a `length` that is not an integer in range is a tagged throw of an exact class and text, before any
  * entry is read. In v1.6.4 and before, MinMaxHeap.build took -1, -0, 2.5 and -Infinity as its count, and a
  * fractional length above 1 failed inside SortedArray.build's `new Array(n)` with an untagged error.
+ * BinaryHeap.build and QuadHeap.build took the same four lengths up to 403197b.
  * Also gated: valid builds and every other refusal match the frozen build.
  *
  * Tier: DETERMINISTIC. Expected values are constants of the spec or come from a sorted JS array. Seeded.
@@ -11,9 +13,11 @@
  * Frozen build: `git show 717e96caff48acfb2d2cbcff0e360bc580afc890:LogN.js`, sha256-pinned, imported from a
  * mkdtemp folder (its tests skip ONLY for missing git / absent commit). Live-build tests never skip.
  *
- * REVERT EXPECTATION: with LOGN_REJECT_LIB=<absolute path of that build>, EXACTLY 11 of 35 tests fail:
- * MinMaxHeap length -1, -0.5, -0, 0.5, 2.5, -Infinity, "missing entry" and "length getter"; SortedArray length
- * 2.5 and "length getter"; and the override test itself. Live: 34 of 34 pass.
+ * REVERT EXPECTATION (measured): with LOGN_REJECT_LIB=<absolute path of that build>, 27 of 71 tests fail:
+ * MinMaxHeap, BinaryHeap and QuadHeap length -1, -0.5, -0, 0.5, 2.5, -Infinity, "missing entry" and
+ * "length getter"; SortedArray length 2.5 and "length getter"; and the override test itself.
+ * With the LogN.js of 403197b: 17 of 71 (the BinaryHeap and QuadHeap 8 each, and the override test).
+ * With both heap doors in place: 70 of 70 pass.
  *
  * LOGN_REJECT_LIB=<absolute .mjs|.js copy> runs the gate on a mutant; that run can never pass.
  */
@@ -36,7 +40,7 @@ if (override !== undefined) {
     libPath = override;
     test('override build, not a gate verdict', () => assert.fail('LOGN_REJECT_LIB is set: ' + override));
 }
-const { MinMaxHeap, SortedArray } = await import(pathToFileURL(libPath).href);
+const { BinaryHeap, MinMaxHeap, QuadHeap, SortedArray } = await import(pathToFileURL(libPath).href);
 
 // --- frozen build: git show + sha256 pin + mkdtemp + dynamic import (as RangeIterInvalidation) ------------
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -259,7 +263,76 @@ test('SortedArray length 1 is accepted', () => {
     assert.equal(sa.get(5), 50);
 });
 
-// --- 3. parity with the frozen build, and controls (6) ----------------------------------------------------
+// --- 3. BinaryHeap.build and QuadHeap.build (BHQ-LEN, 16 rows each) ---------------------------------------
+const HEAPS = [['BinaryHeap', BinaryHeap], ['QuadHeap', QuadHeap]];
+const buildKind = (C, log, len, capacity) => C.build(
+    'min', arrayLike(log, 'id', [len], IDS), arrayLike(log, 'key', [len], KEYS), capacity);
+
+for (const [name, C] of HEAPS) {
+    const door = '[lite-logn] ' + name + '.build ';
+    const count = door + 'count must be an integer in [0, capacity], got ';
+    for (const [len, Class, text] of [
+        [-1, RangeError, count + '-1'],
+        [2.5, RangeError, count + '2.5'],
+        [0.5, RangeError, count + '0.5'],
+        [-0.5, RangeError, count + '-0.5'],
+        [-Infinity, RangeError, count + '-Infinity'],
+        [NaN, RangeError, door + 'ids/keys length mismatch (NaN vs NaN)'],
+        [2 ** 32, RangeError, door + 'count 4294967296 exceeds capacity 8'],
+        [Infinity, RangeError, door + 'count Infinity exceeds capacity 8'],
+        [8.5, RangeError, door + 'count 8.5 exceeds capacity 8'],
+        ['3', TypeError, door + 'needs array-like ids and keys'],
+    ]) {
+        test(name + ' length ' + show(len) + ' is refused', () => {
+            assertRefused((log) => buildKind(C, log, len, 8), Class, text);
+        });
+    }
+
+    test(name + ' length -0 builds an empty heap of size 0', () => {
+        const log = [];
+        const h = buildKind(C, log, -0, 8);
+        assert.ok(Object.is(h.size, 0), 'size is ' + show(h.size));
+        assert.equal(h.pop(), undefined);
+        assert.deepEqual(log, []);
+    });
+
+    test(name + ' missing entry: length 2.5 with only entries 0 and 1 is refused for its length', () => {
+        assertRefused((log) => C.build(
+            'min', arrayLike(log, 'id', [2.5], [0, 1]), arrayLike(log, 'key', [2.5], [1, 2]), 8),
+        RangeError, count + '2.5');
+    });
+
+    test(name + ' length getter: the door tests the value the loop would use', () => {
+        assertRefused((log) => C.build(
+            'min', arrayLike(log, 'id', [3, 2.5, 3], IDS), arrayLike(log, 'key', [2.5], KEYS), 8),
+        RangeError, count + '2.5');
+    });
+
+    test(name + ' length getter: a value read after the door cannot reach the loop or the size', () => {
+        const h = C.build('min', arrayLike([], 'id', [3, 3, 100], IDS), arrayLike([], 'key', [3], KEYS), 8);
+        assert.equal(h.size, 3);
+        assert.equal(h.pop(), 1); // keys 40, 10, 30 at ids 3, 1, 2
+    });
+
+    test(name + ' capacity 0 with length -1: the capacity is refused first', () => {
+        assertRefused((log) => buildKind(C, log, -1, 0), RangeError,
+            '[lite-logn] ' + name + ' capacity must be an integer in [1, 2^31-1], got 0');
+    });
+
+    test(name + ' lengths 0 and 8 (== capacity) are accepted', () => {
+        const none = C.build('min', [], [], 8);
+        assert.ok(Object.is(none.size, 0));
+        assert.equal(none.pop(), undefined);
+        const ids = [0, 1, 2, 3, 4, 5, 6, 7], keys = [7, 6, 5, 4, 3, 2, 1, 0];
+        const min = C.build('min', ids, keys, 8), max = C.build('max', ids, keys, 8);
+        assert.equal(min.size, 8);
+        assert.equal(min.pop(), 7);
+        assert.equal(max.size, 8);
+        assert.equal(max.pop(), 0);
+    });
+}
+
+// --- 4. parity with the frozen build, and controls (10) ---------------------------------------------------
 test('MinMaxHeap valid builds match the frozen build and a sorted JS array', { skip: FSKIP }, () => {
     const rnd = mulberry32(0x4d4d4831);
     let builds = 0;
@@ -372,6 +445,78 @@ test('SortedArray refused inputs keep the frozen class, text and entry reads', {
     assert.equal(cases.length, 43);
 });
 
+for (const [name, C] of HEAPS) {
+    test(name + ' valid builds match the frozen build and a sorted JS array', { skip: FSKIP }, () => {
+        const rndKey = mulberry32(0x42484b31), rndId = mulberry32(0x42484932);
+        let builds = 0, ties = 0;
+        for (let n = 0; n <= 64; n++) {
+            const ids = [], keys = [], keyOf = [];
+            for (let i = 0; i < n; i++) {
+                ids.push(i);
+                keys.push(Math.floor(rndKey() * 48) / 4 - 6);    // fractional, negative, with duplicates
+            }
+            for (let i = n - 1; i > 0; i--) {                    // ids: a seeded permutation of 0..n-1
+                const j = Math.floor(rndId() * (i + 1));
+                const t = ids[i]; ids[i] = ids[j]; ids[j] = t;
+            }
+            for (let i = 0; i < n; i++) keyOf[ids[i]] = keys[i];
+            ties += n - new Set(keys).size;
+            const sorted = keys.slice().sort(byNumber);
+            for (const [shape, as] of SHAPES) {
+                for (const kind of ['min', 'max']) {
+                    const at = 'n=' + n + ' ' + shape + ' ' + kind;
+                    const h = C.build(kind, as(ids), as(keys), n + 1);
+                    const f = FROZEN.mod[name].build(kind, as(ids), as(keys), n + 1);
+                    assert.equal(fieldDiff(h, f), '', at);
+                    for (let step = 0; step < n; step++) {
+                        const id = h.pop();
+                        assert.equal(id, f.pop(), at + ' step ' + step + ' vs frozen');
+                        assert.equal(keyOf[id], sorted[kind === 'min' ? step : n - 1 - step],
+                            at + ' step ' + step + ' vs sorted');
+                    }
+                    assert.equal(h.size, 0, at);
+                    assert.equal(h.pop(), undefined, at);
+                    builds++;
+                }
+            }
+        }
+        assert.equal(builds, 390);
+        assert.ok(ties > 500, 'duplicate-key coverage: ' + ties);
+    });
+
+    test(name + ' refused inputs keep the frozen class, text and entry reads', { skip: FSKIP }, () => {
+        const pair = (ids, keys, cap, kind = 'min') => (log) => [
+            kind, arrayLike(log, 'id', [ids.length], ids), arrayLike(log, 'key', [keys.length], keys), cap];
+        const lengths = (a, b, cap) => (log) => [
+            'min', arrayLike(log, 'id', [a], IDS), arrayLike(log, 'key', [b], KEYS), cap];
+        const cases = [
+            ['ids null', () => ['min', null, [1], 8]], ['ids undefined', () => ['min', undefined, [1], 8]],
+            ['keys null', () => ['min', [1], null, 8]], ['ids a number', () => ['min', 5, [1], 8]],
+            ['ids {}', () => ['min', {}, [1], 8]],
+            ['mismatch 2 vs 3', lengths(2, 3, 8)], ['mismatch 2.5 vs 3', lengths(2.5, 3, 8)],
+            ['mismatch -1 vs 0', lengths(-1, 0, 8)], ['keys length a string', lengths(3, '3', 8)],
+            ['9 entries in 8', lengths(9, 9, 8)], ['a missing entry', lengths(5, 5, 8)],
+            ['duplicate, adjacent', pair([5, 5], [1, 2], 8)], ['duplicate, apart', pair([1, 5, 3, 5], KEYS, 8)],
+            ['duplicate 0 and -0', pair([0, -0], [1, 2], 8)],
+        ];
+        for (const len of [NaN, 2 ** 32, Infinity, 8.5, '3']) {
+            cases.push(['length ' + show(len), lengths(len, len, 8)]);
+        }
+        for (const cap of [0, -1, 2.5, NaN, Infinity, 2 ** 31, '8', null, undefined, 8n]) {
+            cases.push(['capacity ' + show(cap), lengths(-1, -1, cap)]);
+        }
+        for (const kind of ['MIN', 'mid', '', null]) {
+            cases.push(['kind ' + show(kind), pair(IDS, KEYS, 8, kind)]);
+        }
+        for (const bad of [...BAD_NUMBERS, -1, 0.5, 8, 2 ** 32]) {
+            cases.push(['id ' + String(bad), pair([1, 2, bad, 4], KEYS, 8)]);
+        }
+        for (const bad of BAD_NUMBERS) cases.push(['key ' + String(bad), pair(IDS, [1, 2, bad, 4], 8)]);
+        assertSameRefusals(name, C, FROZEN.mod[name], cases);
+        assert.equal(cases.length, 57);
+    });
+}
+
 test('frozen build: the pin holds and the defect is there (teeth)', { skip: FSKIP }, () => {
     assert.equal(FROZEN.sha256, FROZEN_SHA256);
     const F = FROZEN.mod;
@@ -383,6 +528,12 @@ test('frozen build: the pin holds and the defect is there (teeth)', { skip: FSKI
         arrayLike([], 'key', [2.5], KEYS), arrayLike([], 'value', [2.5], VALUES)));
     assert.ok(e instanceof RangeError);
     assert.ok(!e.message.includes('[lite-logn]'), e.message);
+    for (const [name] of HEAPS) {
+        for (const len of [-1, -0, 2.5, -Infinity]) {
+            const h = buildKind(F[name], [], len, 8);
+            assert.ok(Object.is(h.size, len), name + ' length ' + show(len) + ' -> size ' + show(h.size));
+        }
+    }
 });
 
 test('must-fail: the comparator and the error matcher report planted differences', () => {
@@ -403,5 +554,7 @@ test('must-fail: the comparator and the error matcher report planted differences
     const log = [];
     buildHeap(log, 2, 8);
     buildSorted(log, 2);
-    assert.deepEqual(log, ['id0', 'key0', 'id1', 'key1', 'key0', 'value0', 'key1', 'value1']);
+    for (const [, C] of HEAPS) buildKind(C, log, 2, 8);
+    const pairs = ['id0', 'key0', 'id1', 'key1'];
+    assert.deepEqual(log, [...pairs, 'key0', 'value0', 'key1', 'value1', ...pairs, ...pairs]);
 });

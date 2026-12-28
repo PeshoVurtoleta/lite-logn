@@ -21,13 +21,14 @@ changeKey-up compare one parent per level. The cost of the idea is code, not dat
 
 ## Decisions
 
-**D-QH1 a STANDALONE class; BinaryHeap's bytes are untouched. SETTLED.** `export class QuadHeap` sits at the
-end of `LogN.js`, after the last class. It does not `extends` anything and carries its own copy of every
-method. BinaryHeap's class text and its eight hot bytecode lengths (push 185, pop 84, changeKey 221, remove
-201, _siftUp 117, _siftUpAt 129, _siftDown 182, _siftDownAt 194, node v26.8.2) are pinned to commit 5df09a8
-(v1.5.4), never to `HEAD` (DETERMINISTIC: `test/BinaryHeapPin.test.mjs`, `test/LiteUtils.test.mjs` section
-(h)). The reason is LEDGER #66: sharing code by inheritance leaves the inherited push / pop / peek / topKey
-call sites polymorphic once both classes are live, and an arity flag grows BinaryHeap's own hot bodies.
+**D-QH1 a STANDALONE class; BinaryHeap's bytes are untouched. SETTLED.** (amended 2026-12-27, see the end)
+`export class QuadHeap` sits at the end of `LogN.js`, after the last class. It does not `extends` anything and
+carries its own copy of every method. BinaryHeap's class text and its eight hot bytecode lengths (push 185,
+pop 84, changeKey 221, remove 201, _siftUp 117, _siftUpAt 129, _siftDown 182, _siftDownAt 194, node v26.8.2)
+are pinned to commit 5df09a8 (v1.5.4), never to `HEAD` (DETERMINISTIC: `test/BinaryHeapPin.test.mjs`,
+`test/LiteUtils.test.mjs` section (h)). The reason is LEDGER #66: sharing code by inheritance leaves the
+inherited push / pop / peek / topKey call sites polymorphic once both classes are live, and an arity flag
+grows BinaryHeap's own hot bodies.
 
 **D-QH2 the surface is BinaryHeap's plus `arity`. SETTLED.** `new QuadHeap(capacity, kind = 'min')`; getters
 `size`, `capacity`, `kind`, and `arity` (a prototype getter returning 4; `readonly arity: 4` in
@@ -35,8 +36,9 @@ call sites polymorphic once both classes are live, and an arity flag grows Binar
 `[Symbol.iterator]`, `static build(kind, ids, keys, capacity)`. The fail-closed rules and the throw texts are
 BinaryHeap's with the class name `QuadHeap` (DETERMINISTIC: `test/QuadHeap.test.mjs` A6 -- 19 throwing calls
 and 5 quiet no-ops leave every column byte-identical; error constructor and message equal the twin's with the
-name swapped). There is NO options bag, NO arity validation and NO snapshot / restore beyond what BinaryHeap
-has: an unknown constructor argument shape is BinaryHeap's door, not a new one.
+name swapped)
+(amended 2026-12-27, see the end). There is NO options bag, NO arity validation and NO snapshot / restore
+beyond what BinaryHeap has: an unknown constructor argument shape is BinaryHeap's door, not a new one.
 
 **D-QH3 layout: children 4i+1..4i+4, parent (i-1)>>2, root at slot 0, slot-form sifts. SETTLED.** The hole-
 punching sift and the slot forms `_siftUpAt(hole, src)` / `_siftDownAt(hole, src)` are BinaryHeap's (LEDGER
@@ -98,6 +100,7 @@ Committed test comments cite the ids below; `.handoff/` is gitignored, so they a
 Rulings of the C3 program (R-n):
 - R-1 `export class QuadHeap` in LogN.js: a STANDALONE class (no `extends`, own copy of every method),
   appended after the last class. BinaryHeap's text and bytecode stay byte-identical.
+  (amended 2026-12-27, see the end).
 - R-2 The surface is BinaryHeap's: `new QuadHeap(capacity, kind = 'min')`; getters size / capacity / kind;
   `readonly arity: 4`; push, pop, peek, topKey, keyOf, has, changeKey, remove, clear, forEach,
   `[Symbol.iterator]`, `static build(kind, ids, keys, capacity)`. Same fail-closed rules and throw texts with
@@ -350,9 +353,11 @@ anchored arm (20-33 per round on other functions, not traced further).
 
 ## Consequences
 
-- BinaryHeap gains no code, no flag and no new bytes; its text pin (5df09a8) and its eight bytecode lengths
-  stay the guard. A deliberate change of BinaryHeap moves those constants in the same commit, with the reason.
-- Rule Q5 (`test/HeapAB.test.mjs`, rows R8): the live BinaryHeap and QuadHeap class regions must hash to the
+- (amended 2026-12-27, see the end) BinaryHeap gains no code, no flag and no new bytes; its text pin
+  (5df09a8) and its eight bytecode lengths stay the guard. A deliberate change of BinaryHeap moves those
+  constants in the same commit, with the reason.
+- (amended 2026-12-27, see the end) Rule Q5 (`test/HeapAB.test.mjs`, rows R8): the live BinaryHeap and
+  QuadHeap class regions must hash to the
   region constants `BH_REGION_SHA256` / `QH_REGION_SHA256` in `test/tools/HeapAB.mjs`, which are the hashes
   of build C = c2d1631 / e8e0d2ae that the A/B measured. A later change to EITHER class text turns that row
   red, and the way out is not an edit of the constants alone: re-run the A/B (the two lanes, through the
@@ -390,3 +395,33 @@ patch"; Q-H2 "One new strict A/B later". Nothing was timed in that unit.
   probes read count=0). It records neither the tool's pid nor any ancestor pid, so it cannot show
   whether pid 11941 was an ancestor. From eaf51aa on, `self=` and `skipped=` answer that.
 - Gates: `test/HeapABFix.test.mjs` (32 tests at this writing; 18 at eaf51aa).
+
+## Amendment 2026-12-27 (BHQ-LEN -- a length door in both `build` methods, no A/B)
+
+Ruling (maintainer, verbatim). Question: "Do you approve fixing the length check in both heaps for 1.6.6
+without repeating the heap speed test, and recording that exception in the design notes?" Answer: "yes".
+
+What changed. `BinaryHeap.build` and `QuadHeap.build` took a negative or fractional `length` as the heap's
+size. Each now tests, after the capacity test, that the count is an integer and not negative, and throws a
+RangeError with its own class name before it reads an entry; `_n = count | 0` turns -0 into 0. The doc
+comment of each `build` names the rule. This is the one exception to "BinaryHeap's bytes are untouched"
+(D-QH1, R-1) and to the Consequences line "BinaryHeap gains no code, no flag and no new bytes".
+
+No A/B was run. That is acceptable here because the check runs once per `build` call, the A/B kernels never
+call `build`, and all class text outside `build` and its doc comment equals 5df09a8 for BinaryHeap
+(`test/BinaryHeapPin.test.mjs`) and c2d1631 for both heaps (`test/HeapAB.test.mjs`, rows R8). The A/B
+figures above describe build c2d1631. For the live classes only this is claimed: the same text outside
+`build`. No speed claim is made for the new code.
+
+Scope. The exception covers this change only. Rule Q5 stands: any later red of the R8 rows, a row that pins
+only the live constants included, is Q5 again (re-run the A/B or get a new maintainer ruling).
+
+Where the constants live now. `test/tools/HeapAB.mjs` is byte-identical and keeps the c2d1631 region hashes
+(`BH_REGION_SHA256` / `QH_REGION_SHA256`). The hashes of the live regions and of the regions without `build`
+are in `test/HeapAB.test.mjs` (`BH_LIVE_SHA256`, `QH_LIVE_SHA256`, `BH_REST_SHA256`, `QH_REST_SHA256`).
+`test/BinaryHeapPin.test.mjs` pins the live BinaryHeap region, the 5df09a8 region and the rest.
+`test/tools/CutBuild.mjs` cuts `build` out of a class text. It counts braces as text, so an unpaired brace in
+a comment or string of `build` can mislead it; the whole-region pins cover that text.
+
+The D-QH2 gate, `test/QuadHeap.test.mjs` A6, is 20 throwing calls now (the new one is a bad build length)
+and 5 quiet no-ops.

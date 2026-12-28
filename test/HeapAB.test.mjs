@@ -41,6 +41,7 @@ import {
     REFS, BH_REGION_SHA256, QH_REGION_SHA256, regionOf, ANCHORS, SINK_WRITE, mutate, MUTANT_SHA256,
     gitShow, assertSha256, stage, isMain,
 } from './tools/HeapAB.mjs';
+import { cutBuild } from './tools/CutBuild.mjs';
 import { BinaryHeap as LiveBinaryHeap, QuadHeap as LiveQuadHeap } from '../LogN.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -682,18 +683,37 @@ test('R8 the child run without its required flag exits 2 (and its own flags exit
     } finally { st.remove(); }
 });
 
-// --- Q5: the live class regions are the measured ones ---------------------------------------------
+// --- Q5: the live class regions are the measured ones, outside `build` ------------------------------
+// BH_REGION_SHA256 / QH_REGION_SHA256 (test/tools/HeapAB.mjs) are the regions of build C = c2d1631, the
+// build the A/B measured; they do not move. The live regions differ from them in the static method
+// `build` only (its length check), so the live file has constants of its own, here:
+//   *_LIVE_SHA256  the whole live class region
+//   *_REST_SHA256  the region without `build` and its doc comment (cutBuild): the same in C and live
+// Rule Q5 is unchanged: ANY later red of these rows, the row that pins only the LIVE constants included,
+// is Rule Q5 again: re-run the A/B or get a new maintainer ruling, never an edit of a constant alone.
+// The one exception, ruled 2026-12-27 (decisions/0023 amendment), covers this change of `build` only:
+// no A/B was run for it, because the A/B never calls `build` and every byte outside it is C's.
 const LIVE_SRC = readFileSync(LIVE_URL, 'utf8');
+const BH_LIVE_SHA256 = 'af296ec7ae96250beb82c11ee548a4260574695e3985ac932e0def3be30509c3';
+const QH_LIVE_SHA256 = '50f43f8ce7c4ce548b52deab215e7762fd623059089cd1face68e747936effb1';
+const BH_REST_SHA256 = 'b112cf59e4d976720703c485e9723e3f66a14206e823b596f054a4f41edd2f04';
+const QH_REST_SHA256 = 'a7f0327cd7e6cbe93a49f5522df2008049537496e0a7bdb2ab74776eecffc32f';
+const restSha = (src, cls) => sha(cutBuild(regionOf(src, cls)).rest);
 
 test('R8 (Q5) the region constants are 64-hex and distinct', () => {
-    assert.match(BH_REGION_SHA256, /^[0-9a-f]{64}$/);
-    assert.match(QH_REGION_SHA256, /^[0-9a-f]{64}$/);
-    assert.notEqual(BH_REGION_SHA256, QH_REGION_SHA256);
+    const all = [BH_REGION_SHA256, QH_REGION_SHA256, BH_LIVE_SHA256, QH_LIVE_SHA256, BH_REST_SHA256, QH_REST_SHA256];
+    for (const c of all) assert.match(c, /^[0-9a-f]{64}$/);
+    assert.equal(new Set(all).size, all.length);
 });
 
 test('R8 (Q5) live BinaryHeap and QuadHeap class regions hash to the two pinned region constants', () => {
-    assert.equal(sha(regionOf(LIVE_SRC, 'BinaryHeap')), BH_REGION_SHA256);
-    assert.equal(sha(regionOf(LIVE_SRC, 'QuadHeap')), QH_REGION_SHA256);
+    assert.equal(sha(regionOf(LIVE_SRC, 'BinaryHeap')), BH_LIVE_SHA256);
+    assert.equal(sha(regionOf(LIVE_SRC, 'QuadHeap')), QH_LIVE_SHA256);
+});
+
+test('R8 (Q5) live BinaryHeap and QuadHeap class regions without `build` are the measured text', () => {
+    assert.equal(restSha(LIVE_SRC, 'BinaryHeap'), BH_REST_SHA256);
+    assert.equal(restSha(LIVE_SRC, 'QuadHeap'), QH_REST_SHA256);
 });
 
 test('R8 (Q5) must-fail: one byte flipped inside a region differs; bytes appended after the last class region do not', () => {
@@ -703,18 +723,56 @@ test('R8 (Q5) must-fail: one byte flipped inside a region differs; bytes appende
         return LIVE_SRC.slice(0, at) + (LIVE_SRC[at] === 'x' ? 'y' : 'x') + LIVE_SRC.slice(at + 1);
     };
     const inBH = flipIn('BinaryHeap');
-    assert.notEqual(sha(regionOf(inBH, 'BinaryHeap')), BH_REGION_SHA256, 'flip in BinaryHeap');
-    assert.equal(sha(regionOf(inBH, 'QuadHeap')), QH_REGION_SHA256, 'the other region is unaffected');
+    assert.notEqual(sha(regionOf(inBH, 'BinaryHeap')), BH_LIVE_SHA256, 'flip in BinaryHeap');
+    assert.equal(sha(regionOf(inBH, 'QuadHeap')), QH_LIVE_SHA256, 'the other region is unaffected');
     const inQH = flipIn('QuadHeap');
-    assert.notEqual(sha(regionOf(inQH, 'QuadHeap')), QH_REGION_SHA256, 'flip in QuadHeap');
-    assert.equal(sha(regionOf(inQH, 'BinaryHeap')), BH_REGION_SHA256);
+    assert.notEqual(sha(regionOf(inQH, 'QuadHeap')), QH_LIVE_SHA256, 'flip in QuadHeap');
+    assert.equal(sha(regionOf(inQH, 'BinaryHeap')), BH_LIVE_SHA256);
     const appended = LIVE_SRC + '\n// appended after the last class\nexport const APPENDED_AFTER_LAST_CLASS = 1;\n';
-    assert.equal(sha(regionOf(appended, 'BinaryHeap')), BH_REGION_SHA256, 'bytes after the last class');
-    assert.equal(sha(regionOf(appended, 'QuadHeap')), QH_REGION_SHA256);
+    assert.equal(sha(regionOf(appended, 'BinaryHeap')), BH_LIVE_SHA256, 'bytes after the last class');
+    assert.equal(sha(regionOf(appended, 'QuadHeap')), QH_LIVE_SHA256);
     // text before the first region (a VERSION bump lives outside both regions) does not change them either
     const prefixed = '// prefix line\n' + LIVE_SRC;
-    assert.equal(sha(regionOf(prefixed, 'BinaryHeap')), BH_REGION_SHA256);
-    assert.equal(sha(regionOf(prefixed, 'QuadHeap')), QH_REGION_SHA256);
+    assert.equal(sha(regionOf(prefixed, 'BinaryHeap')), BH_LIVE_SHA256);
+    assert.equal(sha(regionOf(prefixed, 'QuadHeap')), QH_LIVE_SHA256);
+});
+
+test('R8 (Q5) must-fail: outside `build` a change moves both hashes, inside it only the whole one', () => {
+    const HEAD = '\n    static build(kind, ids, keys, capacity) {\n';
+    const CLOSE = '\n    }\n';
+    for (const [cls, live, rest] of [
+        ['BinaryHeap', BH_LIVE_SHA256, BH_REST_SHA256], ['QuadHeap', QH_LIVE_SHA256, QH_REST_SHA256],
+    ]) {
+        const r = regionOf(LIVE_SRC, cls);
+        const wholeOf = (s) => sha(s), restOf = (s) => sha(cutBuild(s).rest);
+        assert.equal(wholeOf(r), live, cls);
+        assert.equal(restOf(r), rest, cls);
+        // the last character of a member's body, replaced
+        const flipIn = (head) => {
+            const at = r.indexOf(head);
+            assert.ok(at !== -1 && r.indexOf(head, at + 1) === -1, cls + ': exactly one ' + head);
+            const end = r.indexOf(CLOSE, at) - 1;
+            return r.slice(0, end) + (r[end] === 'x' ? 'y' : 'x') + r.slice(end + 1);
+        };
+        const outside = flipIn('\n    _siftDownAt(hole, src) {\n');
+        assert.notEqual(wholeOf(outside), live, cls + ' _siftDownAt, whole');
+        assert.notEqual(restOf(outside), rest, cls + ' _siftDownAt, rest');
+        const inside = flipIn(HEAD);
+        assert.notEqual(wholeOf(inside), live, cls + ' build, whole');
+        assert.equal(restOf(inside), rest, cls + ' build, rest');
+        const head = r.indexOf(HEAD);
+        const after = r.indexOf(CLOSE, head) + CLOSE.length;
+        const added = r.slice(0, after) + '\n    peekTwo() {\n        return 2;\n    }\n' + r.slice(after);
+        assert.notEqual(wholeOf(added), live, cls + ' a method after build, whole');
+        assert.notEqual(restOf(added), rest, cls + ' a method after build, rest');
+        // between the doc comment and the head nothing can hide: the cut throws
+        const between = r.slice(0, head) + '\n    static other() {\n    }' + r.slice(head);
+        assert.throws(() => cutBuild(between), RangeError, cls);
+        // nor can a method that starts on the closing line of `build`
+        const hidden = r.slice(0, head) + r.slice(head).replace('\n        return heap;\n    }\n',
+            '\n        return heap;\n    } peekTwo(heap) {\n        return heap;\n    }\n');
+        assert.throws(() => cutBuild(hidden), RangeError, cls + ' a method on the closing line');
+    }
 });
 
 test('R8 (Q5) regionOf throws on an unknown class, a missing or doubled start text, and a missing closing line', () => {
@@ -727,10 +785,17 @@ test('R8 (Q5) regionOf throws on an unknown class, a missing or doubled start te
     assert.equal(r, 'export class BinaryHeap {\n    m() {\n    }\n}\n');
 });
 
-test('R8 (Q5) provenance: `git show c2d1631:LogN.js` has the same two region hashes', { skip: GIT_SKIP }, () => {
+test('R8 (Q5) provenance: `git show c2d1631:LogN.js` has the two region hashes of the tool and the live rest', {
+    skip: GIT_SKIP,
+}, () => {
     assert.equal(sha(C_TEXT), C_SHA);
     assert.equal(sha(regionOf(C_TEXT, 'BinaryHeap')), BH_REGION_SHA256);
     assert.equal(sha(regionOf(C_TEXT, 'QuadHeap')), QH_REGION_SHA256);
+    assert.equal(restSha(C_TEXT, 'BinaryHeap'), BH_REST_SHA256);
+    assert.equal(restSha(C_TEXT, 'QuadHeap'), QH_REST_SHA256);
+    for (const cls of ['BinaryHeap', 'QuadHeap']) {
+        assert.equal(cutBuild(regionOf(LIVE_SRC, cls)).rest, cutBuild(regionOf(C_TEXT, cls)).rest, cls);
+    }
 });
 
 // =================================================================================================
@@ -1326,10 +1391,11 @@ test('R12 must-fail: the leak count sees a staged dir that is not removed', { sk
 // =================================================================================================
 // Pilot rows (plan A13): R13 no leak (with doneLine's refusal of mode pilot), R14 verdict, R15 spawn;
 // then one more R10 row (precedence balance), one more R14 row (a TWIN alone fails its cell) and, last,
-// one R8 row (the scav child's flag door).
+// two R8 rows (the scav lane's flag list and the scav child's flag door).
 // Appended as an independent oracle: own union-find, own line templates, own reference statistic.
 // No row runs mode `pilot`, `inl` or `noinl`.
 // =================================================================================================
+import { execArgvOf } from './tools/HeapABChild.mjs';
 import { PILOT_HEADER, pilotPairsOf, expectedPair, pairLine, pdoneLine, doneLine } from './tools/HeapABStat.mjs';
 
 const PILOT_NAMES = { inl: ['bhT/bhC', 'bhS/bhC', 'qhS/qhC'], noinl: ['bhT/bhC', 'bhS/bhP'] };
@@ -1761,7 +1827,11 @@ test('R14 a TWIN that is not SAME fails its cell by itself: TWIN 1.040000 with S
     assert.ok(rc.cell.some((l) => l.includes('lane=noinl op=chg n=100000 pair=bhT/bhC role=TWIN ') && l.endsWith('verdict=SLOWER')));
 });
 
-test('R8 the scav child without one of its three flags exits 2 (and with exactly its flags exits 0)', { skip: SPAWN_SKIP, timeout: 2 * SPAWN_TIMEOUT }, () => {
+test('R8 the scav lane runs with allocation-site pretenuring off (LEDGER #82)', () => {
+    assert.ok(execArgvOf('scav').includes('--no-allocation-site-pretenuring'), execArgvOf('scav').join(' '));
+});
+
+test('R8 the scav child without one of its four flags exits 2 (and with exactly its flags exits 0)', { skip: SPAWN_SKIP, timeout: 2 * SPAWN_TIMEOUT }, () => {
     const priv = scratch('heapab-test-scavdoor-');
     const saved = process.env.TMPDIR;
     process.env.TMPDIR = priv;
@@ -1772,7 +1842,8 @@ test('R8 the scav child without one of its three flags exits 2 (and with exactly
     try {
         const f = st.files;
         const tailArgs = [CHILD, 'check', 'scav', '0', f.P, f.C, f.T, f.S];
-        const FLAGS = ['--expose-gc', '--no-concurrent-recompilation', '--min-semi-space-size=1', '--max-semi-space-size=1'];
+        const FLAGS = ['--expose-gc', '--no-concurrent-recompilation', '--min-semi-space-size=1',
+            '--max-semi-space-size=1', '--no-allocation-site-pretenuring'];
         for (let drop = 1; drop < FLAGS.length; drop++) {
             const r = spawnNode([...FLAGS.filter((_, i) => i !== drop), ...tailArgs], cleanEnv());
             assert.equal(r.status, 2, 'without ' + FLAGS[drop] + '\n' + tail(r));

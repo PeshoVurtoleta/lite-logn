@@ -447,7 +447,7 @@ The roster (one member per session, each landing append-only):
     sorted / pop order.
   - `BinaryHeap.build(kind, ids, keys, capacity)` -> BinaryHeap. Floyd O(n) bulk
     build from parallel arrays; fails closed on duplicate/out-of-range id,
-    non-finite key, or count > capacity.
+    non-finite key, or a count that is not an integer in [0, capacity].
 - `QuadHeap` -- class. The 4-ary preset of BinaryHeap: a standalone class with
   the same surface and the same throws.
   - `new QuadHeap(capacity, kind = 'min')` -- same arguments as BinaryHeap.

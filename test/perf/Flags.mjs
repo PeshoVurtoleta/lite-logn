@@ -11,8 +11,10 @@
  *   - a `--no-<bool>` sets that boolean false; a bare `--<bool>` sets it true;
  *   - the LAST occurrence of each flag wins.
  *
- * Shared by test/perf/Kinds.test.mjs (pinned + single-tier + noinline audits) and
- * test/torture.mjs (semi-space pin assert). REPO-ONLY dev infra: not in files[].
+ * Shared by test/perf/Kinds.test.mjs (pinned + pretenuring-off + single-tier + noinline
+ * audits), test/torture.mjs (semi-space pin + pretenuring-off assert), test/Disclosure.test.mjs
+ * (the flags of its A3 child) and test/perf/Harness.test.mjs (which tests this file). REPO-ONLY
+ * dev infra: not in files[].
  */
 
 // Parse an execArgv array into a Map<canonicalName, value>. value is a string for
@@ -50,11 +52,12 @@ export function flagName(raw) {
     return name;
 }
 
-// Rebuild an execArgv array with the min/max semi-space pins removed, in ANY spelling
-// (underscore or dash) and ANY form (--flag=value or --flag value). The torture re-exec
-// uses this so a passed-through copy of a semi-space flag can never override the pins we
-// add and re-trigger the re-exec (V8 takes the LAST value).
-export function stripSemiSpacePins(argv) {
+// Rebuild an execArgv array with the min/max semi-space pins and the
+// allocation-site-pretenuring flag (on or --no-) removed, in ANY spelling (underscore or
+// dash); a pin goes in ANY form (--flag=value or --flag value). The torture re-exec uses
+// this so a passed-through copy of one of these flags can never override the ones we add
+// and re-trigger the re-exec (V8 takes the LAST value).
+export function stripTorturePins(argv) {
     const out = [];
     for (let i = 0; i < argv.length; i++) {
         const raw = argv[i];
@@ -64,18 +67,34 @@ export function stripSemiSpacePins(argv) {
             if (raw.indexOf('=') === -1 && argv[i + 1] !== undefined && /^[0-9]/.test(argv[i + 1])) i++;
             continue;
         }
+        // a boolean flag: only its own token goes, the next one is not its value.
+        if (name === 'allocation-site-pretenuring') continue;
         out.push(raw);
     }
     return out;
 }
 
-// The two semi-space pins that keep the one-box scale stable (torture requires these).
+// The two semi-space pins that keep the one-box scale stable.
 export function semiSpacePinned(m) {
     return m.get('min-semi-space-size') === '4' && m.get('max-semi-space-size') === '4';
 }
 
+// Allocation-site pretenuring is OFF, by its EFFECTIVE (last) value. With it on, V8 may
+// allocate an object or array literal directly in old space once enough earlier objects of
+// that site survived a scavenge, and a scavenge count cannot see those (LEDGER #82). Fails
+// closed: an absent flag is ON (V8's default), and a `=false` value is not the off form.
+export function pretenuringOff(m) {
+    return m.get('allocation-site-pretenuring') === false;
+}
+
+// What a torture run requires: both semi-space pins and pretenuring off.
+export function torturePinsOk(m) {
+    return semiSpacePinned(m) && pretenuringOff(m);
+}
+
 // A measuring Kinds shard: pinned new-space AND single-tier compilation so a
-// background recompile cannot flip a lane's boxing between runs.
+// background recompile cannot flip a lane's boxing between runs. It must also run with
+// pretenuring off: pretenuringOff() above is a separate check.
 export function pinnedSemiSpaceOk(m) {
     return semiSpacePinned(m) && m.get('concurrent-recompilation') === false;
 }

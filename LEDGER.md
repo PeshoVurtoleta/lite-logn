@@ -8,9 +8,9 @@ re-litigated without a new mechanism that clears every gate the original decisio
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
-#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B)
-and #82 (end of C) were added after the first pass. A new entry takes the next free number (#83 on) and
-is placed at the end of its section;
+#71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
+#82 (end of C) and #83 (end of B) were added after the first pass. A new entry takes the next free number
+(#84 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -33,7 +33,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 3. **Fail closed at the door, before the first write, with a float guard.** `| 0` budget guards fail
    OPEN; a bad size is a tagged throw before allocation; a finite input must not fold to a sticky NaN;
    a rejected op leaves byte-identical state, except the scratch slots and reshaping doors that #78
-   names. *(#10, #24, #25, #26, #47, #64, #71, #78, #79, #80)*
+   names. *(#10, #24, #25, #26, #47, #64, #71, #78, #79, #80, #83)*
 4. **Do not ship an op the layout cannot answer honestly; name the asymmetry and route it to a
    sibling member.** No min/max on a BIT, no order statistic on a merge-sort tree, no non-commutative
    fold on a 2n tree, no subtree fold on LCT. *(#11, #13, #14, #15)*
@@ -542,7 +542,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Sweep: 12 bulk doors probed on the 1.6.4 build with 9 lengths. The hole was in four. Open:
     `BinaryHeap.build` and `QuadHeap.build` still accept -1, -0, 2.5 and -Infinity. Their class text
     is pinned (decisions/0023, D-QH1 and Rule Q5), so they wait for their own unit (ruling
-    2026-12-26).
+    2026-12-26). Closed by #83.
     Gate (DETERMINISTIC): `test/BuildLength.test.mjs`, 34 tests; on the 1.6.4 build 10 of them fail.
     36 of 37 mutants fail the file. The survivor re-reads `ids.length` in the heapify loop only.
     Review r1 rejected one literal item: the "no entry was read" log had no must-fail control, and a
@@ -605,6 +605,37 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     (the parity tests skip). The bound at 2^31-1 is a proof, not a run.
     *Source: .handoff/TRIAGE-neon.md row D4; .handoff/PLAN-nd4.md; .handoff/evidence/nd4/ (b1, b2);
     decisions/0011 and 0013 amendments 2026-12-26; test/HeapColumns.test.mjs.*
+
+83. **The hole of #79 in the two pinned heaps.**
+    `BinaryHeap.build` and `QuadHeap.build` tested `typeof length`, the two lengths against each other,
+    and `count > capacity`, so -1, -0, 2.5 and -Infinity passed and became `_n`: `size` read the bad value.
+    Fix, the shape of #79: after the capacity test, `!Number.isInteger(count) || count < 0` throws a tagged
+    RangeError before any entry is read, and `_n = count | 0` turns -0 into 0. One refusal changes: a
+    fractional length that also has a bad entry now reports the length.
+    Why it waited: both class texts are pinned (decisions/0023: D-QH1 to 5df09a8, Rule Q5 to the c2d1631
+    build the A/B measured).
+    Ruling (maintainer, 2026-12-27). Question: "Do you approve fixing the length check in both heaps for
+    1.6.6 without repeating the heap speed test, and recording that exception in the design notes?" Answer:
+    "yes". Recorded as the amendment of 2026-12-27 in decisions/0023.
+    How the exception is held: the pins cover each whole live region, and the region without `build` and its
+    doc comment (`test/tools/CutBuild.mjs`) is equal to 5df09a8 (`BinaryHeap`) and to c2d1631 (both). A
+    bytecode census, run once and not gated, differs in `build` only (430 -> 483 bytes in each class);
+    push / pop / changeKey / remove stay 185 / 84 / 221 / 201.
+    Gates (DETERMINISTIC): `test/BuildLength.test.mjs` 70 tests, `QuadHeap.test.mjs` 56,
+    `BinaryHeapPin.test.mjs` 14, `HeapAB.test.mjs` 80 (one is unit nd5p's, #82). BuildLength with its
+    override test: 17 of 71 fail on 403197b, 27 of 71 on 717e96c. 22 of 24 mutants of the check are caught,
+    and 18 of 18 more by the reviewer. 12 of 12 mutants of the pins are caught. Review r1 found that a
+    member hidden on the closing line of `build`, with the live constants moved, passed; the fix round
+    closed it, and both classes now catch it.
+    Lesson: a text pin guards what was measured, so say which part of the text that is: cut out the part no
+    measurement ran.
+    Limits (law 8): the A/B was not repeated, so its figures describe c2d1631; the live classes only share
+    its text outside `build`. The cut counts braces as text, so an unpaired brace in a comment or string of
+    `build` can mislead it (the whole-region pins cover that text). A mutant that re-reads `ids.length` in
+    the heapify loop only survives. A `length` getter that returns a Symbol on its second read is still an
+    untagged TypeError.
+    *Source: maintainer ruling 2026-12-27; decisions/0023; .handoff/PLAN-bhqlen.md;
+    .handoff/evidence/bhqlen/ (b2/, b2-fix/, b3-run2.log, census-diff.txt); test/BuildLength.test.mjs.*
 
 ---
 
@@ -927,8 +958,25 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     a per-op object or array literal that stays alive for a while could be missed there. The boxed
     numbers those lanes gate are not affected as far as known, and their controls would not show the
     gap. Open follow-up, not fixed here.
+    Amended 2026-12-28 (unit nd5p): the follow-up is closed for the scavenge gates under `test/`, except
+    `test:perf` (see Limits). The kinds, noinline and torture lanes, the A3 row of
+    `test/Disclosure.test.mjs` and the scav lane of `test/tools/HeapABChild.mjs` run with
+    `--no-allocation-site-pretenuring`. The first four check its effective value (the last one wins, both
+    spellings); the scav child accepts only its exact flag list.
+    Control: lane `Inj.ringLit`, one object and one array literal per op, kept in a ring. The ring size
+    decides whether it can go blind (10 runs per cell, B1 = 12, budget 2): 2^17 slots read 0 scavenges in
+    10 of 10 without the flag and 134-136 in 10 of 10 with it; 1024 slots read 82-83 either way. So the
+    control uses 2^17 slots and must read at least 8 x B1.
+    Result: with the flag, kinds (771 cells) and noinline (644) have 0 red and the same limits, and no cell
+    leaves the range of three earlier runs by more than 1 scavenge. The gap had hidden nothing in them.
+    Gate (DETERMINISTIC): `test/perf/Harness.test.mjs` 60 tests; with the old flag files 7 of them fail.
+    Limits: the G9 flag assert of `test/torture.mjs` has no test of its own, because the re-exec before it
+    already sets the flags. `benchmark/Disclosure.mjs` and `benchmark/Dimensions.mjs` count minor GCs
+    without the flag; they are reports, not gates. `test:perf` was left as it is: it also gates major GCs.
+    `test/tools/HeapABChild.mjs` is 2e91e9aa now (was 241b1f0c); only the scav lane's flags and comments
+    changed.
     *Source: .handoff/evidence/nd4/demo/ (diag1.log; r1/run.log, r1/run3.log, r1/pad.mjs);
-    demo/Demo.test.mjs.*
+    demo/Demo.test.mjs; .handoff/evidence/nd5p/ (probe/, coder/, lanes-r1/); .handoff/PLAN-nd5p.md.*
 
 ---
 

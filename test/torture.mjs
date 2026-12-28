@@ -32,14 +32,16 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseFlags, semiSpacePinned, stripSemiSpacePins } from './perf/Flags.mjs';
+import { parseFlags, semiSpacePinned, pretenuringOff, torturePinsOk, stripTorturePins } from './perf/Flags.mjs';
 
 // TORTURE PINNING (stage-G QA item 3). The scavenge scale the G9 gate calibrates against
-// is only stable with a PINNED new-space (--min-semi-space-size=4 == --max). The CLAUDE.md
-// canonical command is `node --expose-gc test/torture.mjs`, with no semi-space flags, so
-// when this process starts UNPINNED it re-execs ITSELF as a child with the pins added (plus
-// the original flags and args) and exits with the child's code -- the canonical command
-// keeps working, now on a pinned new-space. When already pinned (`npm run torture`), it runs
+// is only stable with a PINNED new-space (--min-semi-space-size=4 == --max), and its count can
+// miss an object V8 allocates directly in old space, so allocation-site pretenuring must be off
+// (--no-allocation-site-pretenuring, LEDGER #82). The CLAUDE.md canonical command is
+// `node --expose-gc test/torture.mjs`, with none of these flags, and `npm run torture` passes
+// the two semi-space pins only. So when this process starts without all three, it re-execs
+// ITSELF as a child with them added (plus the original flags and args) and exits with the
+// child's code -- both commands keep working. When all three are already in effect, it runs
 // normally. The last-value flag parser (test/perf/Flags.mjs) is shared with the Kinds gate.
 const TORTURE_REEXEC = 'LOGN_TORTURE_REEXEC';   // recursion guard marker
 
@@ -47,20 +49,23 @@ const TORTURE_REEXEC = 'LOGN_TORTURE_REEXEC';   // recursion guard marker
 // closed otherwise. Async so parent signals are forwarded to the child (no orphan on
 // SIGTERM); spawnSync would block the event loop and orphan the child on a parent kill.
 async function pinnedBootstrap() {
-    if (semiSpacePinned(parseFlags(process.execArgv))) return true;
-    // The re-exec strips every semi-space spelling before adding the pins, so the child is
-    // always pinned. If a child STILL reads unpinned with the marker set, an override we did
+    const flags = parseFlags(process.execArgv);
+    if (torturePinsOk(flags)) return true;
+    // The re-exec strips every spelling of the three flags before adding them, so the child
+    // always has them. If a child STILL lacks one with the marker set, an override we did
     // not anticipate survived -- fail closed rather than fork forever (blocker: 116 nested
     // procs when an underscore spelling like --max_semi_space_size=8 slipped through).
     if (process.env[TORTURE_REEXEC] === '1') {
-        process.stderr.write('[lite-logn] torture: FAIL -- new-space still unpinned after re-exec; a ' +
-            '--min/--max-semi-space-size override survived. Run `npm run torture`.\n');
+        process.stderr.write('[lite-logn] torture: FAIL -- ' + (semiSpacePinned(flags)
+            ? 'allocation-site pretenuring still on after re-exec; an --allocation-site-pretenuring'
+            : 'new-space still unpinned after re-exec; a --min/--max-semi-space-size') +
+            ' override survived. Run `npm run torture`.\n');
         process.exit(1);
     }
     const self = fileURLToPath(import.meta.url);
-    const passthru = stripSemiSpacePins(process.execArgv).filter((a) => a !== '--expose-gc');
+    const passthru = stripTorturePins(process.execArgv).filter((a) => a !== '--expose-gc');
     const args = ['--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4',
-        ...passthru, self, ...process.argv.slice(2)];
+        '--no-allocation-site-pretenuring', ...passthru, self, ...process.argv.slice(2)];
     const child = spawn(process.execPath, args,
         { stdio: 'inherit', env: { ...process.env, [TORTURE_REEXEC]: '1' } });
     const forward = (sig) => { try { child.kill(sig); } catch { /* child already gone */ } };
@@ -1528,10 +1533,11 @@ async function main() {
     const g9OneBoxLate = await countG9(stepG9OneBox);
     const g9Drift = Math.abs(g9OneBoxLate - g9OneBox);
     const g9DriftOk = g9Drift <= 0.25 * g9OneBox;
-    // Flag assert (stage-G QA item 3): G9 is only trustworthy on a pinned new-space. The
-    // re-exec above guarantees it, but assert the EFFECTIVE (last-value) flags here so a
-    // future caller that bypasses the bootstrap fails closed instead of silently drifting.
-    const g9FlagsOk = semiSpacePinned(parseFlags(process.execArgv));
+    // Flag assert (stage-G QA item 3): G9 is only trustworthy on a pinned new-space with
+    // allocation-site pretenuring off. The re-exec above guarantees both, but assert the
+    // EFFECTIVE (last-value) flags here so a future caller that bypasses the bootstrap fails
+    // closed instead of silently drifting.
+    const g9FlagsOk = torturePinsOk(parseFlags(process.execArgv));
     // The gate has teeth iff the one-box control exceeds the k=0 budget AND the clean
     // int control does not. If either fails, the G9 instrument is untrustworthy.
     const g9TeethOk = g9OneBox > G9_ZERO && g9CleanScav <= G9_ZERO && g9DriftOk;
@@ -2128,7 +2134,7 @@ async function main() {
         ' abGrowth=' + abDelta + ' conservation=' + (conservationOk ? 'ok' : 'FAIL') + ')');
 
     // G9: frac / p31 value-fill lanes, MINOR-GC gated, S7k per-lane k budgets.
-    console.log('G9 scavenge gate (S7k; flags=' + (g9FlagsOk ? 'ok' : 'UNPINNED') + ' zero=' + G9_ZERO + ' clean=' + g9CleanScav + ' oneBox=' + g9OneBox +
+    console.log('G9 scavenge gate (S7k; flags=' + (g9FlagsOk ? 'ok' : 'MISSING') + ' zero=' + G9_ZERO + ' clean=' + g9CleanScav + ' oneBox=' + g9OneBox +
         '->' + g9OneBoxLate + ' drift=' + (g9DriftOk ? 'ok' : 'DRIFT') + ' teeth=' + (g9TeethOk ? 'ok' : 'BLIND') +
         ' red=' + g9Red + '/' + g9Report.length + '): ' + g9Report.join(' '));
 
@@ -2142,7 +2148,10 @@ async function main() {
         if (!controlOk) console.error('  control lane read ' + controlBytes + ' B/op (expected > 0 -- instrument is blind)');
         if (!abOk) console.error('  arrayBuffers growth ' + abDelta + ' (expected <= 0)');
         if (!conservationOk) console.error('  SkipList conservation invariant broke (activeSlots + freeListLength !== capacity)');
-        if (!g9FlagsOk) console.error('  G9 new-space UNPINNED (--min/--max-semi-space-size=4 missing) -- run via `node --expose-gc test/torture.mjs` (self-pins) or `npm run torture`');
+        if (!g9FlagsOk) {
+            console.error('  G9 flags MISSING (--min/--max-semi-space-size=4 and --no-allocation-site-pretenuring) ' +
+                '-- run via `node --expose-gc test/torture.mjs` (adds them itself) or `npm run torture`');
+        }
         if (!g9TeethOk) console.error('  G9 minor-GC instrument BLIND/DRIFT (clean=' + g9CleanScav + ' oneBox=' + g9OneBox + '->' + g9OneBoxLate + ' zero=' + G9_ZERO + ')');
         if (g9Red > 0) console.error('  G9 boxing lanes RED (' + g9Red + '/' + g9Report.length + ', S7k budget exceeded): ' + g9Report.filter((r) => r.indexOf('(RED)') !== -1).join(' '));
         process.exitCode = 1;
@@ -2152,12 +2161,14 @@ async function main() {
 if (await pinnedBootstrap()) {
     // `--bootstrap-only` (a SCRIPT arg after the file path, forwarded through the re-exec):
     // a repo-only probe for the harness self-test to prove the re-exec RESOLVES to a pinned
-    // child quickly, without running the multi-minute gate. It FAILS CLOSED -- it exits with
+    // child with pretenuring off quickly, without running the multi-minute gate. It FAILS CLOSED -- it exits with
     // the sentinel 3 (NEVER 0), so a probe run can never read as a green gate, and it is
     // gated on the explicit argv TOKEN (not an env var), so no inherited/CI env can turn a
     // real `node ... test/torture.mjs` into a fake pass.
     if (process.argv.slice(2).includes('--bootstrap-only')) {
-        process.stdout.write('BOOTSTRAP pinned=' + semiSpacePinned(parseFlags(process.execArgv)) + '\n');
+        const flags = parseFlags(process.execArgv);
+        process.stdout.write('BOOTSTRAP pinned=' + semiSpacePinned(flags) +
+            ' pretenuring=' + (pretenuringOff(flags) ? 'off' : 'on') + '\n');
         process.exit(3);
     }
     main();

@@ -8,9 +8,11 @@
  *   node <shard flags> --expose-gc --test test/perf/Kinds.test.mjs
  * with LOGN_SHARD set. Shard flags PIN the new-space (--min == --max semi-space) and
  * disable concurrent recompilation, so the one-box scale is stable and a background
- * recompile cannot flip a lane's boxing between runs; the noinline shard adds
- * --max-inlined-bytecode-size=0. The kinds run covers every member group + the
- * N2-warmed twin + the p30 (N5) proxy; the noinline run is the full matrix under N3.
+ * recompile cannot flip a lane's boxing between runs; they also disable allocation-site
+ * pretenuring, so V8 cannot move a literal's allocations to old space, out of the
+ * scavenge count (LEDGER #82); the noinline shard adds --max-inlined-bytecode-size=0.
+ * The kinds run covers every member group + the N2-warmed twin + the p30 (N5) proxy; the
+ * noinline run is the full matrix under N3.
  *
  * Each child prints LANE / CALIB / CALIBEND lines. This aggregates them, ENFORCES
  * that every shard emitted its expected cell count with a CALIB header (a silent

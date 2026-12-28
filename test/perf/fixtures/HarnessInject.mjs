@@ -5,6 +5,7 @@
  * Lanes.mjs strips LOGN_INJECT from every child). Adds scratch shards whose lanes box a
  * KNOWN number of HeapNumbers per op, the same way the G3 teeth do (a double stored into
  * a PACKED_ELEMENTS array held by the lane state), so every gate verdict is predictable.
+ * One shard, inj-ring, allocates an object and an array literal per op instead.
  * None of these lanes touch LogN.js.
  *
  * REPO-ONLY dev infra: not in package.json files[].
@@ -112,4 +113,22 @@ export default function inject(ctx) {
     SIG['Inj.twinOver'] = [1, 'none'];
     BOUNDARY.add('Inj.twinBase'); BOUNDARY.add('Inj.twinSame'); BOUNDARY.add('Inj.twinOver');
     SHARDS['inj-twin'] = { groups: ['inj-twin'], flags: MEASURE_FLAGS.slice() };
+
+    // ---- shard inj-ring: literals that stay alive for a while (LEDGER #82) ----------
+    //   Inj.ringLit   -- one object + one array literal per op, k0, not BOUNDARY -> RED   (m)
+    // The ring keeps the last 2^17 pairs alive, more than the 4 MB semi-space holds. With
+    // allocation-site pretenuring ON, V8 allocates both sites in old space and the lane reads
+    // about 0 scavenges, so this control is itself red when the flag is dropped. A ring of 1024
+    // slots reads the same with and without the flag, so the size is part of the test.
+    const ringLit = (st, IN, base, sink, si) => {
+        const ring = st.ring, mask = ring.length - 1; let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const t = (base + j) | 0;
+            ring[t & mask] = { a: t, b: [t, t + 1] };
+            a += ring[t & mask].b[0];
+        }
+        sink[si & SINKMASK] = a;
+    };
+    LANES.push(lane('Inj.ringLit', 'inj-ring', ringLit, () => ({ ring: new Array(1 << 17) })));
+    SHARDS['inj-ring'] = { groups: ['inj-ring'], flags: MEASURE_FLAGS.slice() };
 }

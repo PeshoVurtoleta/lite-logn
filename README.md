@@ -341,7 +341,7 @@ heap.pop();       // -> 2   (the id whose key 9.0 is the max)
 | `forEach` | `forEach(fn) -> void` | O(n) | Visits `(id, key)` in UNSPECIFIED (heap-array) order -- NOT sorted / pop order. |
 | `[Symbol.iterator]` | `for (const id of heap)` | O(n) | Yields live ids in UNSPECIFIED order. |
 | `size` / `capacity` / `kind` | getters | O(1) | Live count / fixed capacity / `'min'` \| `'max'`. |
-| `BinaryHeap.build` | `build(kind, ids, keys, capacity) -> BinaryHeap` | O(n) | Floyd bulk build from parallel arrays; fails closed on duplicate/out-of-range id, non-finite key, or `count > capacity`. |
+| `BinaryHeap.build` | `build(kind, ids, keys, capacity) -> BinaryHeap` | O(n) | Floyd bulk build from parallel arrays; fails closed on duplicate/out-of-range id, non-finite key, or a count that is not an integer in [0, capacity]. |
 
 **QuadHeap, the 4-ary preset.** `QuadHeap` is the 4-ary preset of `BinaryHeap`: a second exported class, not a twenty-first member, and a standalone class (not a subclass, and not an `arity` option on BinaryHeap, which has no such flag). It has the same surface and the same throws as `BinaryHeap`. The bound has one form: O(log n) worst case with log_4 n levels (half of BinaryHeap's); pop up to 4 compares per level (same total), push / changeKey-up 1 per level (half). One caveat: `forEach` / iterator order is heap-array order, unspecified and can differ from BinaryHeap's for the same inputs; the pop KEY sequence is equal, and the popped ids differ only among equal keys. What changes against `BinaryHeap` is structural: half the levels, one compare per level on the way up (push, changeKey-up) and the same total compares on a pop.
 

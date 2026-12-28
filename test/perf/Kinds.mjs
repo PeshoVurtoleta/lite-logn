@@ -25,6 +25,9 @@
  *      (the reviewer saw 24 -> 12), and the process is single-tier
  *      (--no-concurrent-recompilation) so a background recompile cannot flip a
  *      lane between 12 and 662 (the reviewer saw both for the same lane).
+ *   7. Allocation-site pretenuring is OFF (--no-allocation-site-pretenuring). With it
+ *      on, V8 may allocate a literal that tends to stay alive directly in old space,
+ *      where a scavenge count cannot see it (LEDGER #82).
  */
 
 import { PerformanceObserver, constants } from 'node:perf_hooks';
@@ -759,8 +762,11 @@ export function staleZeroBoundary() {
 // --- shard registry (G6) ----------------------------------------------------
 // Every measuring shard pins new-space (--min == --max semi-space) so the one-box
 // scale does not drift, and runs single-tier (--no-concurrent-recompilation) so a
-// background recompile cannot flip a lane's boxing between runs (reviewer: 12<->662).
-const MEASURE_FLAGS = ['--max-semi-space-size=4', '--min-semi-space-size=4', '--no-concurrent-recompilation'];
+// background recompile cannot flip a lane's boxing between runs (reviewer: 12<->662), with
+// allocation-site pretenuring off so V8 cannot move a literal's allocations to old space,
+// out of the scavenge count (LEDGER #82).
+const MEASURE_FLAGS = ['--max-semi-space-size=4', '--min-semi-space-size=4', '--no-concurrent-recompilation',
+    '--no-allocation-site-pretenuring'];
 const GROUPS = ['binheap', 'fenwick', 'fenwick2d', 'seg', 'seg2d', 'pst', 'treap',
     'scapegoat', 'skiplist', 'splay', 'sortedarray', 'minmax', 'binomial', 'pairing',
     'fib', 'mst', 'wt', 'cartesian', 'lct', 'ett'];

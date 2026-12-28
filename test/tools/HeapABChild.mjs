@@ -39,8 +39,9 @@
  * in both lanes it formats (never prints) the warm-up rounds' PAIR lines, so the pilot's paths are
  * exercised by the structural run.
  *
- * Lane scav (LEDGER #34 / #63 / #65 shape): a 1 MB semi-space pinned by both flags and
- * --no-concurrent-recompilation, all asserted through execArgvOf. After a warm-up per column it
+ * Lane scav (LEDGER #34 / #63 / #65 / #82 shape): a 1 MB semi-space pinned by both flags,
+ * --no-concurrent-recompilation and --no-allocation-site-pretenuring, all asserted through
+ * execArgvOf. After a warm-up per column it
  * counts the scavenges inside each inl kernel's own calls over 2^18 ops (a v8.GCProfiler window
  * around every kernel call, gc() before each column's windows) and prints one SCAV line per
  * kernel, then a `teeth` kernel that boxes one double per op. Exit 2 unless every kernel reads
@@ -74,7 +75,8 @@ export function execArgvOf(lane) {
     if (lane === 'inl') return ['--expose-gc'];
     if (lane === 'noinl') return ['--expose-gc', '--max-inlined-bytecode-size=0'];
     if (lane === SCAV_LANE) {
-        return ['--expose-gc', '--no-concurrent-recompilation', '--min-semi-space-size=1', '--max-semi-space-size=1'];
+        return ['--expose-gc', '--no-concurrent-recompilation', '--min-semi-space-size=1',
+            '--max-semi-space-size=1', '--no-allocation-site-pretenuring'];
     }
     throw new RangeError('[lite-logn] HeapABChild: unknown lane ' + String(lane));
 }

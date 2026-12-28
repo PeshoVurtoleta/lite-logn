@@ -118,7 +118,10 @@ function runChild(flags, script) {
 // the timed window and compiles the replacement on a background thread; a late compile lets
 // lower-tier code allocate past the 1 MiB semi-space, so the scavenge count depended on thread
 // scheduling. Compiling on the main thread removes that. LEDGER #65
-const A3_FLAGS = ['--expose-gc', '--max-semi-space-size=1', '--no-concurrent-recompilation'];
+// Allocation-site pretenuring is off too, asserted the same way: with it on, V8 may allocate an
+// object directly in old space, where a scavenge count cannot see it. LEDGER #82
+const A3_FLAGS = ['--expose-gc', '--max-semi-space-size=1', '--no-concurrent-recompilation',
+    '--no-allocation-site-pretenuring'];
 
 test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', () => {
     const script = `
@@ -130,6 +133,8 @@ test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', 
     const childFlags = parseFlags(execArgv);
     assert.equal(childFlags.get('concurrent-recompilation'), false, 'A3 child flag concurrent-recompilation=' + childFlags.get('concurrent-recompilation') + ' (need false)');
     assert.equal(childFlags.get('max-semi-space-size'), '1', 'A3 child flag max-semi-space-size=' + childFlags.get('max-semi-space-size') + ' (need 1)');
+    assert.equal(childFlags.get('allocation-site-pretenuring'), false,
+        'A3 child flag allocation-site-pretenuring=' + childFlags.get('allocation-site-pretenuring') + ' (need false)');
     assert.equal(rows.length, 9);
     for (let i = 0; i < 8; i++) {
         assert.equal(rows[i].row, ROW_ORDER[i]);

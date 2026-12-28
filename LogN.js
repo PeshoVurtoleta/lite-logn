@@ -315,7 +315,7 @@ export class BinaryHeap {
      * Floyd O(n) bulk build: load every (ids[i], keys[i]) pair then heapify
      * bottom-up in O(n), rather than n individual O(log n) pushes. COLD path;
      * fails closed on any violation (duplicate / out-of-range id, non-finite key,
-     * count > capacity) before the heap is usable.
+     * a count that is not an integer in [0, capacity]) before the heap is usable.
      * @param {'min'|'max'} kind
      * @param {ArrayLike<number>} ids   unique integers in [0, capacity)
      * @param {ArrayLike<number>} keys  finite numbers, keys.length === ids.length
@@ -338,6 +338,12 @@ export class BinaryHeap {
             throw new RangeError(
                 '[lite-logn] BinaryHeap.build count ' + count + ' exceeds capacity ' + capacity);
         }
+        // NaN stopped at the mismatch test above, +Infinity at the capacity test.
+        if (!Number.isInteger(count) || count < 0) {
+            throw new RangeError(
+                '[lite-logn] BinaryHeap.build count must be an integer in [0, capacity], got ' +
+                String(count));
+        }
         const K = heap._key, I = heap._id, P = heap._pos;
         for (let i = 0; i < count; i++) {
             const id = ids[i];
@@ -358,7 +364,7 @@ export class BinaryHeap {
             I[i] = id;
             P[id] = i;
         }
-        heap._n = count;
+        heap._n = count | 0; // exact: an integer in [0, capacity]; a length of -0 reads as 0
         // Floyd: sift down every internal node, deepest-first. O(n).
         for (let i = (count >> 1) - 1; i >= 0; i--) {
             heap._siftDown(i, K[i], I[i]);
@@ -10064,7 +10070,7 @@ export class QuadHeap {
      * Floyd O(n) bulk build: load every (ids[i], keys[i]) pair then heapify
      * bottom-up in O(n), rather than n individual O(log n) pushes. COLD path;
      * fails closed on any violation (duplicate / out-of-range id, non-finite key,
-     * count > capacity) before the heap is usable.
+     * a count that is not an integer in [0, capacity]) before the heap is usable.
      * @param {'min'|'max'} kind
      * @param {ArrayLike<number>} ids   unique integers in [0, capacity)
      * @param {ArrayLike<number>} keys  finite numbers, keys.length === ids.length
@@ -10087,6 +10093,12 @@ export class QuadHeap {
             throw new RangeError(
                 '[lite-logn] QuadHeap.build count ' + count + ' exceeds capacity ' + capacity);
         }
+        // NaN stopped at the mismatch test above, +Infinity at the capacity test.
+        if (!Number.isInteger(count) || count < 0) {
+            throw new RangeError(
+                '[lite-logn] QuadHeap.build count must be an integer in [0, capacity], got ' +
+                String(count));
+        }
         const K = heap._key, I = heap._id, P = heap._pos;
         for (let i = 0; i < count; i++) {
             const id = ids[i];
@@ -10107,7 +10119,7 @@ export class QuadHeap {
             I[i] = id;
             P[id] = i;
         }
-        heap._n = count;
+        heap._n = count | 0; // exact: an integer in [0, capacity]; a length of -0 reads as 0
         // Floyd: sift down every internal node, deepest-first. O(n). The start index is the
         // parent of the last slot; below two entries it is -1 and nothing runs.
         for (let i = (count - 2) >> 2; i >= 0; i--) heap._siftDown(i, K[i], I[i]);

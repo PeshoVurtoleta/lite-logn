@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `BinaryHeap.build` and `QuadHeap.build`: a negative `length`, or a fractional one below the capacity,
+  on both array-likes (-1, 2.5, -Infinity) was accepted and became the heap's `size`. They now throw
+  `[lite-logn] BinaryHeap.build count must be an integer in [0, capacity], got N` (or `QuadHeap.build`),
+  a `RangeError`, before they read an entry. A length of -0 builds an empty heap whose `size` is 0.
+- One refusal changes: a fractional length that also has a bad entry now reports the length, not the
+  entry.
+- `push`, `pop`, `changeKey` and `remove` did not change.
+- The heap speed test was not repeated for this change. The `QuadHeap` / `BinaryHeap` time ratios in
+  the README are for the build they name (commit c2d1631). Outside `build`, the two heap classes have
+  the same text as then.
+
 ### Changed
 
 - `BinomialHeap` and `FibonacciHeap` use less memory. The behaviour is the same as in 1.6.5: contents,
@@ -25,6 +38,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that 1000 fill cycles retain no slot and no byte. Without git history the two 1.6.5 comparisons skip.
 - The demo allocation gate now runs its child with allocation-site pretenuring off. Without that, its
   control could read 0 scavenges, on 1.6.5 too.
+- Five more gates that count scavenges run with it off too: `test:perf:kinds`, `test:perf:noinline`,
+  `npm run torture`, the budget row of `test/Disclosure.test.mjs` and the scavenge lane of the heap A/B
+  tool. If the flag is missing or overridden, `npm run torture` restarts itself with it; the others fail.
+  `npm run test:perf` still runs without it. With pretenuring on, V8 can place an object that stays
+  alive straight into old space, where these counts do not see it. A new must-fail control covers this
+  case (`test/perf/Harness.test.mjs`, 52 -> 60 tests). No result, budget or cell count of those gates
+  changed.
+- `test/BuildLength.test.mjs` covers `BinaryHeap.build` and `QuadHeap.build` too (34 -> 70 tests). On
+  the previous `LogN.js`, 16 of the 70 fail. 22 of 24 mutants of the new check fail the file; the two
+  survivors re-read `ids.length` in the heapify loop only.
+- `test/QuadHeap.test.mjs` (55 -> 56 tests) has a rejected `build` with a bad length.
+- The two source-text pins of the heap classes moved: `test/BinaryHeapPin.test.mjs` (11 -> 14 tests)
+  and `test/HeapAB.test.mjs` (77 -> 80 tests, one of them for the flag above). They now also check that
+  everything outside `build` is still the text of 1.5.4 (`BinaryHeap`) and of the build the speed
+  tables measured (both heaps).
+  `test/tools/CutBuild.mjs` is new: it cuts `build` out of a class text for both.
 
 ### Docs
 

@@ -2,13 +2,15 @@
  * @zakkster/lite-logn -- the KIND-crossed allocation GATE (stage G, v1.4.0).
  *
  *   node --expose-gc --max-semi-space-size=4 --min-semi-space-size=4 \
- *        --no-concurrent-recompilation --test test/perf/Kinds.test.mjs
+ *        --no-concurrent-recompilation --no-allocation-site-pretenuring \
+ *        --test test/perf/Kinds.test.mjs
  *
  * A per-SHARD node:test gate over test/perf/Kinds.mjs. The shard is chosen by the
  * LOGN_SHARD env var (default 'lct'); test/perf/Lanes.mjs (G6) spawns one child per
  * shard, in parallel, with the flags above (the noinline shard adds
  * --max-inlined-bytecode-size=0). Those flags are ASSERTED here (a shard run without
- * a pinned new-space or with concurrent recompilation is not trustworthy).
+ * a pinned new-space, with concurrent recompilation or with allocation-site pretenuring
+ * is not trustworthy).
  *
  * MEASUREMENT IS SEQUENTIAL. The scavenge counter and the sink are process-global,
  * so every measurement runs to completion in a single top-level-await pass BEFORE
@@ -37,7 +39,7 @@ import {
     lanesForShard, kindsFor, expectedCells, budgetFor, budgetK, laneK, BOUNDARY, SHARDS, LANES,
     DRIFT_GUARD, deferralFor,
 } from './Kinds.mjs';
-import { parseFlags, pinnedSemiSpaceOk, noinlineOk } from './Flags.mjs';
+import { parseFlags, pinnedSemiSpaceOk, pretenuringOff, noinlineOk } from './Flags.mjs';
 // The twin rule is read through the NAMESPACE, so this file still links against a Kinds.mjs that
 // predates it (a revert check runs the old registry under this gate). A registry that declares a
 // `twin` without exporting twinVerdict fails every twin test below with a TypeError: closed.
@@ -51,14 +53,15 @@ const IS_NOINLINE = SHARD.indexOf('ni-') === 0;
 const CALIB_KIND = 'frac';                 // reliably one box/op (frac never a Smi)
 
 // ---- flag audit (blocker 3a / 9; stage-G QA item 1): pinned new-space + single-tier
-// compilation; ni- shards additionally require --max-inlined-bytecode-size=0. Parse
-// execArgv the way V8 resolves it (normalize _/-, accept =value and space value, LAST
-// occurrence wins), so a later --max-inlined-bytecode-size=460 or a later
-// --concurrent-recompilation that UNDOES an earlier flag is caught -- a textual regex
+// compilation + allocation-site pretenuring off (LEDGER #82); ni- shards additionally
+// require --max-inlined-bytecode-size=0. Parse execArgv the way V8 resolves it (normalize
+// _/-, accept =value and space value, LAST occurrence wins), so a later
+// --max-inlined-bytecode-size=460, a later --concurrent-recompilation or a later
+// --allocation-site-pretenuring that UNDOES an earlier flag is caught -- a textual regex
 // over the joined string would see only the first occurrence. ----
 const FLAGS = process.execArgv.join(' ');
 const FLAG_MAP = parseFlags(process.execArgv);
-const flagOk = pinnedSemiSpaceOk(FLAG_MAP) && (!IS_NOINLINE || noinlineOk(FLAG_MAP));
+const flagOk = pinnedSemiSpaceOk(FLAG_MAP) && pretenuringOff(FLAG_MAP) && (!IS_NOINLINE || noinlineOk(FLAG_MAP));
 
 // ---- sequential measurement pass (top-level await) --------------------------
 // For lct-n2, warm the process into its N2 polymorphic state before calibrating.
@@ -124,7 +127,7 @@ for (const m of measured) {
 }
 
 // ---- assertions -------------------------------------------------------------
-test('flags: pinned new-space + --no-concurrent-recompilation present', () => {
+test('flags: pinned new-space + --no-concurrent-recompilation + --no-allocation-site-pretenuring present', () => {
     assert.ok(flagOk, 'shard ' + SHARD + ' missing a required flag; execArgv=' + FLAGS);
 });
 test('shard emits the expected cell count', () => {

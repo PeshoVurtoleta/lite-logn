@@ -6,7 +6,7 @@
  *   A5  oracle fuzz vs a Map + linear-scan reference, 2 kinds x 6 key classes,
  *       >= 1e5 ops each, white-box 4-ary order check; Floyd build oracle.
  *   A6  twin parity with BinaryHeap (pop KEY sequence; ids when keys unique);
- *       19 throwing calls + 5 quiet no-ops leave every column byte-identical;
+ *       20 throwing calls + 5 quiet no-ops leave every column byte-identical;
  *       error constructor + message equal to the twin's (name swapped).
  *   A8  runtime surface: own names, statics, prototype chain, `arity` getter,
  *       iterator / forEach behaviour.
@@ -347,8 +347,8 @@ const fixture = (C) => {
     return h;
 };
 
-// 19 throwing calls: one per BinaryHeap throw site (2 ctor, 4 push-side incl. full,
-// 3 changeKey, keyOf, has, remove = 12 instance calls; 6 build-own sites) plus
+// 20 throwing calls: one per BinaryHeap throw site (2 ctor, 4 push-side incl. full,
+// 3 changeKey, keyOf, has, remove = 12 instance calls; 7 build-own sites) plus
 // build forwarding a bad capacity to the ctor. setup === null: static / ctor call.
 const THROWS = [
     ['ctor bad capacity',        null,                         (C) => new C(0, 'min')],
@@ -367,6 +367,7 @@ const THROWS = [
     ['build non-array-like',     null,                         (C) => C.build('min', null, [1], 8)],
     ['build length mismatch',    null,                         (C) => C.build('min', [0, 1], [1], 8)],
     ['build count > capacity',   null,                         (C) => C.build('min', [0, 1, 2], [1, 2, 3], 2)],
+    ['build bad length',         null,                         (C) => C.build('min', { length: -1 }, { length: -1 }, 8)],
     ['build bad id',             null,                         (C) => C.build('min', [0, 9], [1, 2], 8)],
     ['build bad key',            null,                         (C) => C.build('min', [0, 1], [1, NaN], 8)],
     ['build duplicate id',       null,                         (C) => C.build('min', [0, 0], [1, 2], 8)],
@@ -382,8 +383,8 @@ const QUIET = [
     ['remove absent id',      fixture,                (C, h) => h.remove(6), false],
 ];
 
-test('A6 rejects: table sizes are 19 throwing calls and 5 quiet no-ops', () => {
-    assert.equal(THROWS.length, 19);
+test('A6 rejects: table sizes are 20 throwing calls and 5 quiet no-ops', () => {
+    assert.equal(THROWS.length, 20);
     assert.equal(QUIET.length, 5);
 });
 
