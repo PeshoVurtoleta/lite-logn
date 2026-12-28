@@ -1709,6 +1709,7 @@ projections for lite-logn's tuned code, not measurements of it.
 | C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, released in 1.5.4 (REPORTED; README "Beyond the gated window") | small |
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
 | C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | none -- LANDED 1.5.3; re-run done 2026-12-06 (LEDGER #40) | tiny |
+| C7 | Expiry (TTL) recipe in GUIDE.md: a `Treap` by key + a `BinaryHeap` by expiry time over the same rows; both recipes run as printed in `test/GuideRecipes.test.mjs` | none (docs + tests) | tiny |
 
 ### Order (recommended)
 

@@ -1218,6 +1218,190 @@ queried by order (nearest key, window, rank), and writes are comparatively rare.
 
 ---
 
+## Recipe: expiry (TTL) -- ordered keys that expire
+
+**The problem.** Rows live for a limited time, AND they are read by order: a
+range of keys, the next key up, a rank. No class here takes a TTL option. A
+tree alone cannot say who expires next without scanning; a heap alone cannot
+order by key.
+
+**The recipe.** Keep two structures over the same rows. A `Treap` maps key -> id
+(use `SkipList` if you never need `rank` or `select`). A `BinaryHeap` `'min'`
+holds id -> expiry time, so the soonest is on top. Fixed typed arrays hold each
+id's key (to reach the tree from an expired id) and value, plus a stack of free
+ids. `now` is always a parameter, never `Date.now()` inside, so a test picks the
+time. A row is expired when `expiry <= now`: put with expiry 10, it is there at
+9 and gone at 10 (lite-lru's `ttl` uses the same boundary).
+
+```js
+import { BinaryHeap, Treap } from '@zakkster/lite-logn';
+
+const CAP = 4;
+const tree = new Treap(CAP);             // side 1: key -> id, in key order
+const heap = new BinaryHeap(CAP, 'min'); // side 2: id -> expiry time, soonest on top
+const keyOf = new Float64Array(CAP);     // per id: its key
+const valueOf = new Float64Array(CAP);   // per id: its value
+const free = new Uint32Array(CAP);       // a stack of unused ids
+let freeCount = 0;
+for (let id = CAP - 1; id >= 0; id--) free[freeCount++] = id;
+
+function finite(name, x) {
+  if (!Number.isFinite(x)) throw new TypeError(name + ' must be a finite number');
+}
+function checkExpiry(expiry, now) {
+  finite('expiry', expiry);
+  finite('now', now);
+  if (expiry <= now) throw new RangeError('expiry must be after now');
+}
+function expired(id, now) {
+  return heap.keyOf(id) <= now;          // the boundary rule, written once
+}
+function liveId(key, now) {              // the id of a live row, or undefined
+  finite('key', key);
+  finite('now', now);
+  const id = tree.get(key);
+  return id === undefined || expired(id, now) ? undefined : id;
+}
+function drop(id) {                      // both sides, then the id, exactly once
+  tree.delete(keyOf[id]);
+  heap.remove(id);
+  free[freeCount++] = id;
+}
+
+// Remove every expired row; returns how many.
+function sweep(now) {
+  finite('now', now);
+  let n = 0;
+  while (heap.size > 0 && expired(heap.peek(), now)) {
+    drop(heap.peek());
+    n++;
+  }
+  return n;
+}
+// ONE door for writes. true = a new row, false = a live row was updated.
+function put(key, value, expiry, now) {
+  finite('value', value);
+  checkExpiry(expiry, now);
+  const live = liveId(key, now);         // the last input check; it reads only
+  if (live !== undefined) {
+    valueOf[live] = value;
+    heap.changeKey(live, expiry);
+    return false;
+  }
+  const old = tree.get(key);
+  if (old !== undefined) drop(old);      // expired, not swept yet: the key counts as new
+  if (freeCount === 0 && sweep(now) === 0) throw new RangeError('full');
+  const id = free[--freeCount];
+  keyOf[id] = key;
+  valueOf[id] = value;
+  tree.set(key, id);
+  heap.push(id, expiry);
+  return true;
+}
+// Move the expiry time of a live row; false when there is none.
+function renew(key, expiry, now) {
+  checkExpiry(expiry, now);
+  const id = liveId(key, now);
+  if (id === undefined) return false;
+  heap.changeKey(id, expiry);
+  return true;
+}
+function get(key, now) {
+  const id = liveId(key, now);
+  return id === undefined ? undefined : valueOf[id];
+}
+// true when a live row was removed.
+function remove(key, now) {
+  const wasLive = liveId(key, now) !== undefined;
+  const id = tree.get(key);
+  if (id !== undefined) drop(id);
+  return wasLive;
+}
+// The live keys in [lo, hi], ascending.
+function range(lo, hi, now) {
+  finite('now', now);
+  const out = [];
+  for (const key of tree.rangeIter(lo, hi)) {
+    if (!expired(tree.get(key), now)) out.push(key);
+  }
+  return out;
+}
+
+// --- demo ---
+put(50, 500, 10, 0);                     // key 50, value 500, expires at time 10
+put(20, 200, 30, 0);
+put(40, 400, 30, 0);                     // the same time as key 20
+put(30, 300, 20, 0);                     // the store is full now
+
+try { put(60, 600, 99, 5); } catch (e) { console.log(e.message); } // full  (nothing has expired at time 5)
+console.log(get(50, 9), get(50, 10));    // 500 undefined  (a miss from time 10 on)
+console.log(range(15, 55, 10).join(',')); // 20,30,40  (50 is still stored, and skipped)
+console.log(tree.size, sweep(10), tree.size); // 4 1 3
+
+console.log(renew(30, 60, 10));          // true  (30 expires at 60 now, not at 20)
+console.log(get(30, 25));                // 300
+console.log(put(60, 600, 40, 25));       // true  (a new key; the store is full again)
+console.log(put(70, 700, 90, 30));       // true  (full: put swept 20 and 40 first)
+
+console.log(sweep(40), tree.successor(30), tree.rank(70)); // 1 70 1  (sweep, then ask the tree)
+console.log(remove(70, 50), get(70, 50)); // true undefined
+try { put(80, 800, NaN, 50); } catch (e) { console.log(e.message); } // expiry must be a finite number
+console.log(tree.size, heap.size, freeCount); // 1 1 3  (the refused put changed nothing)
+```
+
+**Rules (fail closed).**
+
+- One door for writes. Check key, value, times and capacity before the first
+  write, or a refused call leaves one side changed and the other not.
+- A read checks the time too. Without that, a row that expired and is not yet
+  swept is still returned.
+- Check `now` like any input: `x <= NaN` is false, so a `NaN` clock would make
+  every row look alive.
+- `now` must not go backwards, or an expired, unswept row comes back.
+  `performance.now()` never steps back; `Date.now()` can.
+- A put of a new key on a full store sweeps first, and is refused only if
+  nothing had expired. So a refused put never sweeps rows away.
+- A put on an expired, unswept key counts as a new row (it returns `true`), and
+  `renew` does not revive one.
+- A read does not renew. Only `put` and `renew` move an expiry time.
+- Renewal is `heap.changeKey(id, time)`: one entry per row, so no stale entry
+  and no owner check. The alternative is to push again and check the owner when
+  an entry comes out. That needs a fresh entry id for every push (`push` throws
+  on a present id) and a larger heap, and costs one stale entry per renewal.
+- Equal expiry times are fine: heap keys may repeat, ids are unique. The order
+  among equal times is unspecified.
+- `tree.size`, `tree.has`, `tree.get`, `tree.rank`, `tree.select`,
+  `tree.successor`, `tree.predecessor`, `tree.forEach`, `tree.rangeIter` and
+  `heap.size` still see expired, unswept rows: call `sweep(now)` first.
+- Outside the door the tree is read-only. A direct write leaves the heap behind
+  (`split` would empty the tree).
+- Collect, then delete. If a sweep removes a row while you walk your own
+  `tree.rangeIter`, the next step throws (both sides stay in sync). Collect the
+  keys first.
+- For a row that never expires, pass `Number.MAX_VALUE` (the heap refuses
+  `Infinity`). `sweep(Number.MAX_VALUE)` removes such rows too.
+
+**Cost.** The tree side is expected O(log n). `get` is one tree lookup plus an
+O(1) heap read. `renew` and `put` are O(log n), not counting a sweep that a full
+`put` runs. `sweep` is O(log n) per row removed, O(1) when nothing has expired.
+`range` looks up each key in the window again to check its time.
+
+**Reach for it when** keys are read by order and each row has its own expiry
+time that can be renewed.
+
+**Avoid it when:**
+
+- You only need exact lookup -- use a `@zakkster/lite-lru` cache with `ttl`
+  (when full it evicts a row, it does not refuse).
+- You only need "wake me at time X" -- use `@zakkster/lite-o1` `TimerWheel`
+  (integer ticks, a bounded delay), or a heap alone.
+- You must list everything that expires between two times. Use a second tree
+  ordered by (time, id). Tree keys are single numbers and an equal key
+  overwrites, so pack `time * CAP + id` (integer times >= 0, result
+  <= 2^53 - 1).
+
+---
+
 ## Family boundary (where NOT to reach for lite-logn)
 
 - **Bounded-integer priorities** -> `@zakkster/lite-o1` `BucketQueue` (Dial,
@@ -1226,7 +1410,8 @@ queried by order (nearest key, window, rank), and writes are comparatively rare.
 - **Approximate membership** -> `@zakkster/lite-filter` (Bloom / cuckoo /
   binary-fuse). lite-logn owns exact ordered structures.
 - **Caching / eviction** -> `@zakkster/lite-lru`. It uses ordering internally but
-  is a cache, not an ordered-collection library.
+  is a cache, not an ordered-collection library. For ORDERED keys that expire,
+  see "Recipe: expiry (TTL)" above.
 
 ---
 

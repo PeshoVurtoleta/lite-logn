@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Docs
+
+- GUIDE: new recipe "expiry (TTL)" for ordered keys that expire: a `Treap` by key and a `BinaryHeap` by
+  expiry time over the same rows. A row is expired when `expiry <= now`. A put of a new key on a full
+  store sweeps first. A put on an expired key counts as a new row. No class has a TTL option, and the
+  library's code did not change.
+
+### Testing
+
+- New `test/GuideRecipes.test.mjs` (13 tests). It runs the code of both GUIDE recipes as printed and
+  compares every output with its comment. It also compares both recipes with a plain `Map` in seeded
+  runs, and checks that a refused call changes nothing. Seventeen broken copies of the code must fail.
+- `@zakkster/lite-o1` 1.14.1 is a new devDependency, pinned exactly: the dual-index recipe imports
+  `CuckooMap` from it. The package still has no `dependencies`.
+
 ## [1.6.6] - 2026-12-28
 
 ### Fixed
