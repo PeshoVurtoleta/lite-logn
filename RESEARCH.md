@@ -278,7 +278,7 @@ in the user's own candidate list (2026-09-15) as the authoritative input.**
 | FibonacciHeap   | push / popMin / decreaseKey / meld      | popMin O(log n) amortized; decreaseKey / push / meld O(1) amortized | The textbook Dijkstra/Prim optimum: O(1) amortized decrease-key is what makes the classic shortest-path bound. Routed HERE from [[lite-o1]] (it is amortized-log, not constant). Old but gold, heavy, and the honest teaching case for "asymptotically optimal, often beaten in practice by a pairing heap" -- ship with the caveat measured. |
 | IntervalTree    | insert / stab / overlapQuery            | O(log n + k)       | Augmented BST for interval overlap queries (the `+k` is output size). Practical (scheduling, genomics, collision broadphase) but augmentation-heavy; a Treap-core specialization if it lands. |
 | Fenwick2D       | update(x,y) / prefix(x,y) / rangeSum    | O(log n * log m) worst-case | The Fenwick trick in two dimensions: cumulative sums over a grid (image integral tables, 2D range counts, submatrix sums). A flat-array preset of Fenwick once the 1D member ships; naturally zero-GC. |
-| WeightBalanced  | insert / delete / search / select / rank | O(log n) worst-case | Weight-balanced tree (BB[alpha]): balance by SUBTREE SIZE, which the tree already stores -- so order-statistics (select/rank) come free and there is no separate balance byte. Deterministic (no RNG). A strong OrderStatTree substrate and the functional-persistence-friendly balanced BST. |
+| WeightBalanced  | insert / delete / search / select / rank | O(log n) worst-case | Weight-balanced tree (BB[alpha]): balance by SUBTREE SIZE, which the tree already stores -- so order-statistics (select/rank) come free and there is no separate balance byte. Deterministic (no RNG). A strong OrderStatTree substrate and the functional-persistence-friendly balanced BST. (closed 2026-12-29: C1 BPlusTree approved, section 24) |
 
 ### Tier 4 -- exotic but a golden niche (research track; each a dedicated future member with an honest "when it pays" note)
 
@@ -316,9 +316,9 @@ log, so they do not belong here:
   lite-logn deliberately prefers the SIMPLER Treap (expected) and Scapegoat (amortized) that give
   comparable guarantees with far less code, per the user's steer. Ship an RB/AVL only if a member proves
   it needs strict per-op worst-case that Scapegoat's amortization cannot provide.
-- **B-tree / LSM-tree** -- O(log n) but block/disk-oriented; a different niche (a `lite-store`-adjacent
-  package), out here. *(2026-10-18: reconsideration of the in-memory B+tree PROPOSED, not decided --
-  see section 14.1 and ROADMAP section 11, C1. LSM stays out.)*
+- **LSM-tree and disk B-trees** -- O(log n) but block/disk-oriented; a different niche (a `lite-store`-adjacent
+  package), out here. **An in-memory B+ tree is inside the boundary** (cache-conscious ordered map; maintainer,
+  2026-12-27), and `BPlusTree` is approved to be built (2026-12-29; section 24, LEDGER #84). ADR first.
 
 If a sibling "sub-logarithmic but not constant" family (vEB and friends) is ever wanted, it is its own
 package. lite-logn holds the line at the logarithm, just as lite-o1 holds it at the constant.
@@ -578,7 +578,7 @@ lite-o1; the first demo shows steady-state ops + the logarithmic-growth witness.
 7. Keep Tier 3 as presets/substrate (DaryHeap as a `BinaryHeap({arity})` preset (superseded: ADR 0023), Fenwick2D as a Fenwick
    preset, NodePool as shared substrate) and the mergeable-heap family (BinomialHeap -> PairingHeap ->
    FibonacciHeap, the worst-case -> practical -> textbook-optimal progression) plus IntervalTree /
-   WeightBalanced on the research track until each earns a standalone slot.
+   WeightBalanced (closed 2026-12-29, section 24) on the research track until each earns a standalone slot.
 8. **Tier 4 (exotic but a golden niche)** -- PersistentSegTree, MergeSortTree, WaveletTree, LinkCutTree,
    EulerTourTree, CartesianTree, XorTrie -- each a dedicated future member built ONLY when a real use case
    names it, each shipped with the witness AND its honest caveat (the `+k`, the `log^2`, the O(w), or the
@@ -819,13 +819,13 @@ The price:
   step);
 - 50-70% node fill;
 - a scalar in-node search, so B stays <= ~16;
-- amortized cascading splits, which need the family's max-single-op
-  disclosure.
+- worst-case O(log n) cascading splits (corrected 2026-12-29: this said
+  "amortized"); the longest single operation is still disclosed.
 
 The witness claim would be the same `a + b*log2 n` class as the other
 ordered members, with a **shallower slope per level** than Treap /
 Scapegoat. Reversing the exclusion is a maintainer decision (ROADMAP 11,
-C1).
+C1). *(Given 2026-12-27; the class was approved 2026-12-29, section 24.)*
 
 ### 14.2 E2 16-key range scan from a random start (ns per key returned)
 
@@ -1393,6 +1393,7 @@ Not a new idea here: the row exists as BB[alpha]. What the reading adds:
 - **Trap:** a weight reaches 2^31 at the family's maximum capacity, where `>>` and `&` turn negative. Cap the capacity
   or use `>>>` / `Math.clz32`.
 - **Its rival is C1 BPlusTree**, also worst-case. Decide C1 first. A new class needs a research burst.
+- **Closed 2026-12-29:** C1 `BPlusTree` was approved (section 24), and it fills the gap this lead was for.
 
 ### 22.6 Note: published sources for 21.1's split / merge thrashing
 21.1 DERIVED that a branch node with 17 children at most and 9 at least can cascade again and again, and that maximum >=
@@ -1544,3 +1545,38 @@ end and returns `hi - C[code]`: half the `_rank1` calls. `select` starts its cli
 - The entropy-compressed variants are out: they reorder the values, which breaks `quantile` and `rangeCount`.
 
 **Before any change:** a ruling, parity with a frozen build, and an interleaved A/B on `rank` and `select`.
+
+## 24. C1 `BPlusTree`: the research burst (2026-12-29) -- APPROVED, ADR first
+
+Question: does a fixed-capacity, zero-GC, typed-array B+ tree earn a place beside `Treap`, `Scapegoat`, `SkipList` and
+`SortedArray`? Ruled yes. Evidence: `.handoff/research/bplustree/` (local, not in git): PROGRESS.md, and the build the
+class starts from, rungU/builds/UD.mjs (d3001c84, "UD": the maintainer's own design, finished). All times are REPORTED:
+one Apple M4 Pro, node v26.8.2, research code, random keys unless said otherwise. None of them may enter README,
+llms.txt or CHANGELOG.
+
+- **Why it wins.** 6 levels at 1e6 entries against about 26 questions in a worn treap; a write moves 5 to 6 entries on
+  average, mostly inside one leaf; a range is read from neighbouring memory.
+- **Against the shipped trees.** The first research build with counts (BPc) took 0.19 to 0.43 of the time of `Treap`,
+  `Scapegoat`, `SkipList` and `SplayTree` at 1e5 and 1e6, for writes and for half reads, half writes. UD took 0.74 to
+  0.92 of BPc's time over get, writes, half reads and Zipf reads at 1e3 to 1e6 (writes and half reads: 0.82 to 0.92).
+- **Against `SortedArray`.** Writes: 0.075 of its time at 1e4, 0.008 at 1e5, 0.001 at 1e6. Reads: equal up to 1e5,
+  slower at 1e6. (First build without counts, BP.)
+- **Skewed reads** (Zipf, exponent 1): `SplayTree` takes 1.42 to 2.12 times BPc's time.
+- **Rising keys:** `SplayTree` fills 7 to 9 times faster than BP from 1e4 on. **Expiry writes** (keys at most 1,000
+  places late): `SplayTree` was ahead of BP in both runs; officially undecided.
+- **Outside rival** `sorted-btree` 2.2.0 (npm, MIT): 1.57 to 3.49 times UD's time over get, writes, half reads and Zipf
+  reads at 1e3 to 1e6; about 236 B of garbage per write; 51 B per entry at 1e6. It is more general: any key type, no
+  fixed capacity.
+- **Delete rule.** Fuse two nodes only if together they hold fewer than 16; fusing to exactly 16 thrashes.
+- **Append rule.** A full last leaf stays full when the new key goes behind it.
+- **Pools.** Exact from the half-full minimum: leaves `((capacity - 1) >> 3) + 1` (1 up to capacity 16), then an
+  eighth per level. 3.2 million attack operations used them to the last node and never asked for more.
+- **Memory.** 37.6 B per entry at capacity 100, 37.3 at 1,000, 37.7 at 1e6. Above 40: small maps (43 at 50, 65 at 17)
+  and 19 capacities between 121 and 186 (at most 41.9).
+- **Garbage.** UD: about 0 B per write with fractional keys while V8 inlines its small doors (BPc, `Treap` and
+  `Scapegoat`: 32 B; BP: 1 B, not to be relied on). `get` and `select` return `number | undefined`: 16 B (LEDGER #20).
+  Range reads, tried as test methods on UD's sister build UH: a callback allocates 32 B per entry once a program uses
+  several callbacks; filling the caller's arrays allocates nothing.
+- **Not shown.** One machine, one engine. UD has no `successor`, `predecessor`, `rangeIter`, `has` or `forEach` yet; its
+  worst single operation and its rising fills were not measured; its part of the evidence had no second reviewer.
+- **Surface as ruled:** the methods of `Scapegoat`, order fixed at 16, counts always.

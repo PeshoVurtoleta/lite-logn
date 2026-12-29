@@ -7,10 +7,10 @@ re-litigated without a new mechanism that clears every gate the original decisio
 
 Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31, C #32-#40,
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
-C), #64 (end of B), #66 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
+C), #64 (end of B), #66 and #84 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
 #71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
 #82 (end of C) and #83 (end of B) were added after the first pass. A new entry takes the next free number
-(#84 on) and is placed at the end of its section;
+(#85 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -154,8 +154,9 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 
 15. **The line stays at the logarithm; siblings own the rest.**
     Out of scope: O(1) structures (lite-o1), O(log log n) vEB / y-fast (a different package),
-    comparison sorts (heapsort is a recipe), B-tree / LSM (block-oriented). The in-memory B+tree
-    reconsideration (ROADMAP 11, C1) is PROPOSED, not decided; LSM stays out. EulerTourTree refused an
+    comparison sorts (heapsort is a recipe), LSM and disk B-trees (block-oriented). The in-memory
+    B+ tree was let inside the boundary on 2026-12-27 and approved as a class on 2026-12-29
+    (maintainer; #84). EulerTourTree refused an
     edge handle returned by `link` (pushes the stale-handle risk to the caller) for an
     endpoint-addressed arc table. XorTrie (max-XOR, O(w) = O(log U)) sits in the research reserve
     "on the lite-loglogn boundary", not in the near-term queue.
@@ -203,6 +204,40 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: .handoff/research/2026-12-06-c3-arity/ (INTAKE.md, PROPOSAL.md, PROGRESS.md,
     out/ab-main-report.md, out/alloc.log, out/gz.md, v8/out/20261206T224141Z/SUMMARY.txt and
     c-ic.vB.both.txt); RESEARCH 14.3; ROADMAP section 11 (C3), D-04; decisions/0023-quadheap.md.*
+
+84. **C1 `BPlusTree` is approved; the case for it is its worst-case class and its measurements, not
+    demand.**
+    A fixed-capacity in-memory B+ tree: 16 entries per leaf, 16 children per node, a count per
+    child, linked leaves, exact pools. It would be the only ordered map here whose get, set and
+    delete are ALL worst-case O(log n). No user has asked for it; that was said before the ruling.
+    REPORTED (research builds, worn trees, random keys, one host): the first build with counts (BPc)
+    took 0.19 to 0.43 of the time of each shipped tree at 1e5 and 1e6, for writes and for half reads.
+    The maintainer's own design, finished (build UD), took 0.82 to 0.92 of BPc's time on those two
+    loads at 1e3 to 1e6 (0.74 to 0.92 with `get` and Zipf reads included).
+    #66 applies: the finished class is measured again.
+    Where it loses: `SplayTree` fills with rising keys 7 to 9 times faster from 1e4 on (first build
+    without counts, BP) and was ahead of BP on expiry writes with keys at most 1,000 places late
+    (officially undecided); `SortedArray` reads faster at 1e6 and needs 16 B per entry against about
+    38.
+    Ruling (maintainer, 2026-12-29): "Should `BPlusTree` be built as a new class, starting from the
+    finished version of your design: yes, not now, or no?" -> "Yes". Release gate: every correctness,
+    allocation and witness gate; at most 0.80 of each shipped tree's time on writes and 0.90 on half
+    reads, at 1e5 and 1e6; at most 40 B per entry from capacity 200 up; under 1 B of garbage per
+    write. A miss goes back to the maintainer. (The 40 B limit was first worded from 100 up and moved
+    the same day, "yes, start the limit at 200 entries": 19 capacities from 121 to 186 need up to
+    41.9 B.)
+    Declined with it: a moving first entry for `SortedArray` (ties at best from 16,384 entries on,
+    twice the memory). Closed with it: the weight-balanced tree (same gap, only one of the two).
+    Lessons: (1) The size of a fast path is measured, not estimated: `set` of the design as sent
+    (build U) was expected at 290 to 330 B of bytecode and is 567; UD's is a door of 53 plus a body of
+    554. (2) The cure for boxed arguments is a door of at most 75 B of bytecode that checks the types,
+    stores the numbers in typed slots and calls a body without arguments; V8 inlines it outside the
+    total budget of 920 per caller. With inlining switched off the door itself still boxes (law 1:
+    gate that lane with its door boxes). (3) `key - key !== 0` rejects NaN and the infinities but lets
+    "5" and null in, which then become a second entry: test `typeof` first. (4) #73 again: a
+    PerformanceObserver counts no GC inside a synchronous window; it reports later.
+    *Source: .handoff/research/bplustree/ (PROPOSAL-bplustree.md, PROGRESS.md R1 to R5 and U,
+    rungU/builds/UD.mjs d3001c84); RESEARCH 24; ROADMAP section 11 (C1).*
 
 ---
 
@@ -1224,6 +1259,11 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     2026-12-10: C2 DECLINED as registered (#72; ruling Q-E1 a), so the order above now reads
     C6 -> C4 -> C3 -> C1. The in-cache branchless `SortedArray` read path (ruling Q-E14 a) is a
     separate ROADMAP section 11 lead, not a step of this order.
+
+    2026-12-27: the boundary ruling is given (in-memory B+ tree IN, LSM / disk B-trees OUT).
+
+    2026-12-29: C1's research burst is done and the class is approved (#84). The ADR is still owed
+    before any code.
 
 59. **Known stale text and disclosed limits.**
     decisions/0022 (D-ETT3) still says the `_arcHash` mask is applied as `(h & _arcMask) >>> 0`;

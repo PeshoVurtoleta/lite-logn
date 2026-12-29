@@ -916,7 +916,8 @@ depend on the D-01 NodePool being bound (SkipList).
 - **NodePool** -- the shared pointer-free allocator; substrate, reconciled with
   lite-o1 SlotPool (D-01), not a headline member.
 - **WeightBalanced (BB[alpha])** -- balance by subtree size, order-statistics
-  free; a strong OrderStatTree substrate.
+  free; a strong OrderStatTree substrate. CLOSED 2026-12-29: C1 `BPlusTree`
+  was approved and fills the gap this lead was for (worst-case O(log n) updates).
 - **The mergeable-heap family** -- BinomialHeap (worst-case meld) -> PairingHeap
   (practical, delicate amortized decreaseKey) -> FibonacciHeap (textbook
   Dijkstra/Prim optimum, routed HERE from lite-o1 as amortized-log). Build in
@@ -1687,7 +1688,7 @@ main session fixed one more display bug (an unfilled ring read as 0 ns).
 **Order for the demo session:** DM2 (one line) -> DM1 (the honesty of the page) -> DM3 / DM5 claims + tests ->
 DM4 -> new-member scenes, if wanted -> DM6 / DM7. The same cost rules as 8.5 apply.
 
-## 11. Cache-conscious track -- research intake (2026-10-18)  [PROPOSED, nothing scheduled]
+## 11. Cache-conscious track -- research intake (2026-10-18)  [C1 APPROVED 2026-12-29; the other rows as marked]
 
 **Sequencing (maintainer, 2026-10-18):** the lite-signal 1.6.0 release has the
 highest priority. Nothing in this section starts before it ships. Suite-wide
@@ -1703,7 +1704,7 @@ projections for lite-logn's tuned code, not measurements of it.
 
 | id | item | needs | size |
 | --- | --- | --- | --- |
-| C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (B = 8-16, linked leaves, private node pool). Reverses the RESEARCH section 4 B-tree exclusion for the in-memory case only; LSM stays out | **maintainer decision** (reverse the boundary) + ADR | large |
+| C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (16 entries per leaf, 16 children per node, linked leaves, private node pool) | approved 2026-12-29 (LEDGER #84; RESEARCH 24); ADR, then a planner pass | large |
 | C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | none -- DECLINED 2026-12-10 (research burst logn-eytz; LEDGER #72; RESEARCH 17). `keyAt` / `select` would have stayed O(1) (RESEARCH 17.1) | small-medium |
 | C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED, released in 1.6.0 (ADR 0023; LEDGER #66 - #68) | small |
 | C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, released in 1.5.4 (REPORTED; README "Beyond the gated window") | small |
@@ -1720,29 +1721,36 @@ projections for lite-logn's tuned code, not measurements of it.
 3. **C2:** DECLINED 2026-12-10 (ruling Q-E1 a; LEDGER #72; RESEARCH 17): the Eytzinger
    layout loses to `SortedArray.get` at 4e6 / 1e7 on this host (PRELIMINARY). Not a step any
    more; see "Declined" and the Q-E14 lead below.
-4. **C1:** only after the boundary decision.
+4. **C1:** research done, approved 2026-12-29. Next: the ADR, then a planner pass.
 5. **C5** at any time (docs only).
 
 ### C1 -- what must be true before code
 
-- **Boundary decision recorded.** RESEARCH section 4 is amended to "B-tree:
-  in-memory B+tree IN (cache-conscious ordered map); LSM / disk B-trees OUT".
-  The pointer at section 4 already marks this as proposed, not decided.
+- **Boundary decision recorded: DONE 2026-12-27.** RESEARCH section 4 says it:
+  in-memory B+ tree IN (cache-conscious ordered map); LSM / disk B-trees OUT.
 - **ADR covering:**
   - node layout (key block `Float64Array`, child block `Int32Array`,
     leaf links);
-  - B and the reason for it (one or two cache lines of keys; scalar in-node
-    search, so B stays <= 16);
+  - the node size and the reason for it: settled at 16 children and 16 entries
+    per leaf (8 was slower in a preliminary run, more was not tried);
   - fill policy;
   - split / merge / borrow, fail-closed at every step;
   - the node pool (private free list, SkipList / Treap precedent);
-  - the max-single-op disclosure for cascading splits (amortized class).
+  - the max-single-op disclosure for cascading splits (worst-case class: a
+    cascade is bounded by the height).
 - **Witness claim.** The same `a + b*log2 n` class as Treap / Scapegoat,
   with a shallower slope per level. The foil is Treap on the same keys.
   Gate over a cache-resident window as the SkipList gate does; C4 publishes
   the curve beyond it.
 - **Differential oracle** against `SortedArray`, plus a torture lane at
   every split / merge boundary.
+
+### Leads from the C1 burst (2026-12-29)
+
+- **Garbage of `Treap` and `Scapegoat` writes with fractional keys** (32 B per write in the C1
+  driver): a small research item of its own, ruled 2026-12-29. First idea: the small front door of
+  LEDGER #84, lesson 2.
+- **A faster `Treap`:** later, after C1. To be timed WITH counts.
 
 ### Declined (measured, do not reopen without new evidence)
 
