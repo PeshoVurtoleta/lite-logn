@@ -11,7 +11,7 @@ C), #64 (end of B), #66 and #84 (end of A), #67 (end of B), #68 (end of C), #69 
 #71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
 #82 (end of C) and #83 (end of B) were added after the first pass. A new entry takes the next free number
 (#85 on) and is placed at the end of its section;
-existing numbers never move. Sources: `decisions/NNNN-*.md` = the 23 ADRs;
+existing numbers never move. Sources: `decisions/NNNN-*.md` = the 24 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
 `ROADMAP.md`; CHANGELOG = `CHANGELOG.md` by version; `.handoff/` is gitignored and resolves in the
@@ -67,6 +67,8 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
    SlotPool (never shipped, and zero deps is law) and a separate allocator for Treap / Scapegoat were
    each refused as substrate drift (D-01). SkipList, Treap and Scapegoat match lite-o1's contract and
    invariant by design-parity, with no import.
+   2026-12-30: one written exception, for `BPlusTree` only: free lists inside its own columns
+   (decisions/0024-bplustree.md, D-BP8).
    *Source: decisions/0001-nodepool.md, 0006-skiplist.md, 0007-treap.md, 0008-scapegoat.md.*
 
 3. **GUIDE.md stays out of the tarball.**
@@ -226,18 +228,40 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     write. A miss goes back to the maintainer. (The 40 B limit was first worded from 100 up and moved
     the same day, "yes, start the limit at 200 entries": 19 capacities from 121 to 186 need up to
     41.9 B.)
+    2026-12-30: the limit moved again, to capacity 253, because the edge rules went into the design
+    (the first leaf may run thin, and a full first leaf stays full when a smaller key arrives; ADR
+    0024, D-BP7). They reserve one more leaf at 6 of every 8 capacities, so 11 capacities from 203 to
+    252 need up to 40.59 B. Asked "Do you approve starting the 40-byte limit at 253 entries instead of
+    200, so the edge rules can go into the `BPlusTree` design?" -> "yes, start the limit at 253
+    entries". From 253 to 2,000,000 the most is 39.97 B, at 259 (by arithmetic).
+    The same day, asked "Should the limit of under 1 byte of garbage per write be measured in a
+    caller that does only the map's writes?" -> "Yes" (Q-BP-23). By ADR 0024,
+    in a crowded caller the limit is the doors' own boxes; the reading is reported.
     Declined with it: a moving first entry for `SortedArray` (ties at best from 16,384 entries on,
     twice the memory). Closed with it: the weight-balanced tree (same gap, only one of the two).
     Lessons: (1) The size of a fast path is measured, not estimated: `set` of the design as sent
     (build U) was expected at 290 to 330 B of bytecode and is 567; UD's is a door of 53 plus a body of
-    554. (2) The cure for boxed arguments is a door of at most 75 B of bytecode that checks the types,
-    stores the numbers in typed slots and calls a body without arguments; V8 inlines it outside the
-    total budget of 920 per caller. With inlining switched off the door itself still boxes (law 1:
-    gate that lane with its door boxes). (3) `key - key !== 0` rejects NaN and the infinities but lets
+    554. (2) The cure for boxed arguments is a door: a very small function that checks the types, stores
+    the numbers in typed slots and calls a body without arguments. A small door usually fits into the
+    caller's inlining budget of 920, to which it is charged like any other function. It is not free in
+    every caller: V8 spends the budget on the more frequent functions first, and a caller that uses it
+    up on them may still box the arguments. Measured with fractional keys on Node 22, 24 and 26, one
+    delete plus one set: the writes alone in their loop read under 1 B in 8 of 8 fresh processes each,
+    and 48 B without doors; behind five more frequent functions they read 32 B WITH doors. In one
+    crowded caller on Node 22 the same build read 0, 24 or 48 B from process to process (up to 16 B
+    of that can be the driver's own generator). So a "no garbage" claim names its caller and is read
+    in several fresh processes. With inlining switched off the door boxes its arguments too (law 1:
+    gate that lane with its door boxes). `rank` without a door read 8 to 16 B in a full caller and 0
+    with one; in another crowded caller `rank` and `has` read 16 B with their doors on Node 22 and
+    24. (Corrected 2026-12-30: the first wording said V8 inlines a door outside the caller's total
+    budget. No trace shows that; the doors are charged.)
+    (3) `key - key !== 0` rejects NaN and the infinities but lets
     "5" and null in, which then become a second entry: test `typeof` first. (4) #73 again: a
     PerformanceObserver counts no GC inside a synchronous window; it reports later.
     *Source: .handoff/research/bplustree/ (PROPOSAL-bplustree.md, PROGRESS.md R1 to R5 and U,
-    rungU/builds/UD.mjs d3001c84); RESEARCH 24; ROADMAP section 11 (C1).*
+    rungU/builds/UD.mjs d3001c84); RESEARCH 24; ROADMAP section 11 (C1); amended 2026-12-30 from
+    .handoff/research/bplustree/rungV/NOTES.md and its second reading,
+    .handoff/bplus/evidence/u1/REPORT-u1.md; decisions/0024-bplustree.md.*
 
 ---
 
@@ -1264,6 +1288,8 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
 
     2026-12-29: C1's research burst is done and the class is approved (#84). The ADR is still owed
     before any code.
+
+    2026-12-30: the ADR is written (decisions/0024-bplustree.md). The class itself is not built yet.
 
 59. **Known stale text and disclosed limits.**
     decisions/0022 (D-ETT3) still says the `_arcHash` mask is applied as `(h & _arcMask) >>> 0`;

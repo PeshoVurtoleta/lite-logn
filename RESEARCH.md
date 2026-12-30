@@ -318,7 +318,8 @@ log, so they do not belong here:
   it needs strict per-op worst-case that Scapegoat's amortization cannot provide.
 - **LSM-tree and disk B-trees** -- O(log n) but block/disk-oriented; a different niche (a `lite-store`-adjacent
   package), out here. **An in-memory B+ tree is inside the boundary** (cache-conscious ordered map; maintainer,
-  2026-12-27), and `BPlusTree` is approved to be built (2026-12-29; section 24, LEDGER #84). ADR first.
+  2026-12-27), and `BPlusTree` is approved to be built (2026-12-29; section 24, LEDGER #84). ADR:
+  decisions/0024-bplustree.md.
 
 If a sibling "sub-logarithmic but not constant" family (vEB and friends) is ever wanted, it is its own
 package. lite-logn holds the line at the logarithm, just as lite-o1 holds it at the constant.
@@ -1546,7 +1547,7 @@ end and returns `hi - C[code]`: half the `_rank1` calls. `select` starts its cli
 
 **Before any change:** a ruling, parity with a frozen build, and an interleaved A/B on `rank` and `select`.
 
-## 24. C1 `BPlusTree`: the research burst (2026-12-29) -- APPROVED, ADR first
+## 24. C1 `BPlusTree`: the research burst (2026-12-29) -- APPROVED, ADR 0024
 
 Question: does a fixed-capacity, zero-GC, typed-array B+ tree earn a place beside `Treap`, `Scapegoat`, `SkipList` and
 `SortedArray`? Ruled yes. Evidence: `.handoff/research/bplustree/` (local, not in git): PROGRESS.md, and the build the
@@ -1573,10 +1574,22 @@ llms.txt or CHANGELOG.
   eighth per level. 3.2 million attack operations used them to the last node and never asked for more.
 - **Memory.** 37.6 B per entry at capacity 100, 37.3 at 1,000, 37.7 at 1e6. Above 40: small maps (43 at 50, 65 at 17)
   and 19 capacities between 121 and 186 (at most 41.9).
+- **Update 2026-12-30: the edge rules** (build UE, 330856aa; ruled into the design, ADR 0024). The
+  first leaf may run thin on front deletes, and a full first leaf stays full when a smaller key arrives.
+  They need their own leaf pool: 1 up to capacity 16, 2 at 17, else `(capacity + 13) >>> 3`; with UD's
+  formula the pool runs out. UD's formula is not exact at 17, 25, 33, ...: it holds one leaf too many there. The
+  node formula is an upper bound, not exact.
+  Memory by formula: 40.2 B per entry at capacity 100, 37.6 at 1,000, 37.7 at 1e6; above 40 at 83 capacities
+  from 100 to 252 (at most 44.1, at 115), never from 253 to 2,000,000. The release gate's 40 B limit starts
+  at 253 (LEDGER #84). REPORTED, one strict run, time against UD at 1e6: expiry 0.91 to 0.93, emptying from
+  the front 0.77 to 0.81, falling fill 0.79 to 0.84, random writes the same.
+- **Worst single operation, counted 2026-12-30:** in a tree of L levels at most 2L + 2 rows (leaves or nodes)
+  are written per insert and 2L per delete (1 in a tree of one leaf).
 - **Garbage.** UD: about 0 B per write with fractional keys while V8 inlines its small doors (BPc, `Treap` and
   `Scapegoat`: 32 B; BP: 1 B, not to be relied on). `get` and `select` return `number | undefined`: 16 B (LEDGER #20).
   Range reads, tried as test methods on UD's sister build UH: a callback allocates 32 B per entry once a program uses
   several callbacks; filling the caller's arrays allocates nothing.
 - **Not shown.** One machine, one engine. UD has no `successor`, `predecessor`, `rangeIter`, `has` or `forEach` yet; its
-  worst single operation and its rising fills were not measured; its part of the evidence had no second reviewer.
+  rising fills were timed once, against research builds and the shipped `SplayTree` only; its first runs had no second
+  reviewer, the edge rules, the pools and the garbage did (2026-12-30).
 - **Surface as ruled:** the methods of `Scapegoat`, order fixed at 16, counts always.
