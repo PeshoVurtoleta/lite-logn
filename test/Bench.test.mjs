@@ -795,9 +795,9 @@ test('#5 report: clear() witness cycle count in the prose is n/a (never 0) when 
         'the cycle count must never silently read 0 for an unverified/degenerate witness');
 });
 
-test('#6 shipping discipline: package.json.version is 1.6.6; benchmark/ stays repo-only', () => {
+test('#6 shipping discipline: package.json.version is 1.6.7; benchmark/ stays repo-only', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    assert.equal(pkg.version, '1.6.6', 'the 1.6.6 release: version is 1.6.6');
+    assert.equal(pkg.version, '1.6.7', 'the 1.6.7 release: version is 1.6.7');
     assert.ok(!pkg.files.includes('benchmark'), 'benchmark/ must not appear in package.json files[]');
 });
 

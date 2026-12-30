@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.7] - 2026-12-30
+
 ### Fixed
 
 - The `gcd` fold could allocate 16-byte number objects inside one operation, at each tree level. It did so
@@ -25,12 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - GUIDE: new recipe "expiry (TTL)" for ordered keys that expire: a `Treap` by key and a `BinaryHeap` by
   expiry time over the same rows. A row is expired when `expiry <= now`. A put of a new key on a full
-  store sweeps first. A put on an expired key counts as a new row. No class has a TTL option, and the
-  library's code did not change.
+  store sweeps first. A put on an expired key counts as a new row. No class has a TTL option.
 - GUIDE: new recipe "integer ids in a known range": an ordered map over the ids `0 .. RANGE - 1` from a lite-o1
   `BitSet`, a `Float64Array` of values and a `Fenwick` of counts for `rank` / `select`. The `Fenwick` can be
-  dropped when they are not needed. Memory follows the range, not the number of stored ids. The library's code
-  did not change.
+  dropped when they are not needed. Memory follows the range, not the number of stored ids.
 - README and `llms.txt`: corrected the zero-box wording. Only `Fenwick.setFrom`, `Fenwick.searchFrom`,
   `SegmentTree.setFrom` and `WaveletTree.quantileInto` pass a double through a caller-owned `Float64Array`.
   A call that V8 does not inline may box a fractional / large argument or return in other ops. The
@@ -40,8 +40,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and one callback does not guarantee that. The comments in `LogN.js`, the README and `llms.txt` now say so, with
   the most each class can cost per entry once V8 has optimized the code. The GUIDE and decisions/0002 drop the old
   claim. `SortedArray`: the claim that every read allocates zero bytes is gone from `LogN.js`, `LogN.d.ts`, the
-  README and `llms.txt`; a returned number that is not a 32-bit integer can cost the same 16 bytes. The library's code
-  did not change.
+  README and `llms.txt`; a returned number that is not a 32-bit integer can cost the same 16 bytes. Only the
+  text changed, not what `forEach` does.
+- `llms.txt`: `PersistentSegTree.query` does not recurse. It keeps its frames in a preallocated array.
+- README, Zero-GC note: a box is possible also where V8 inlines the public call but not the private method
+  that carries the double, for example in `PersistentSegTree`.
+- README bundle sizes measured again on 1.6.7 (2026-12-30, one run, esbuild 0.28.2): 25,451 B gzip for every
+  export, 25,321 B in 1.6.6.
 
 ### Testing
 
@@ -61,6 +66,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `forEach` and iterator comments changed. The code of both classes is still the pinned text.
 - `@zakkster/lite-o1` 1.14.1 is a new devDependency, pinned exactly: the dual-index recipe imports
   `CuckooMap` from it, and the integer-id recipe imports `BitSet`. The package still has no `dependencies`.
+- `test/LiteUtils.test.mjs` also pins the sha256 of `alloc-per-op.mjs`, the script `ForEachAlloc` measures with.
+- `npm test` now runs 1810 tests, 1758 before (measured by the gate run of 2026-12-30 on the files of
+  commit a5ae59e, 1810 pass, 0 fail).
+- The perf harness runs 63 tests (60 before), the kinds run 832 cells (771) and the noinline run 705 (644).
 
 ## [1.6.6] - 2026-12-28
 
@@ -1833,7 +1842,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.6...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.7...HEAD
+[1.6.7]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.6...v1.6.7
 [1.6.6]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.5...v1.6.6
 [1.6.5]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...v1.6.5
 [1.6.4]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.3...v1.6.4

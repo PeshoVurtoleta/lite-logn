@@ -1,6 +1,6 @@
 # @zakkster/lite-logn
 
-Version: 1.6.6
+Version: 1.6.7
 License: MIT (c) Zahary Shinikchiev <shinikchiev@yahoo.com>
 Runtime dependencies: none. ESM only. ASCII-only source. sideEffects: false (gated by import-audit in test/LiteUtils.test.mjs on node 24 / 26 / 27).
 Node: >= 18.
@@ -306,8 +306,9 @@ The roster (one member per session, each landing append-only):
   Value doors are typeof-guarded FIRST (Symbol / BigInt / NaN / +-Infinity fail closed; the gcd kind
   also rejects negative / non-integer). `query(version, lo, hi)` folds `[lo, hi]` INCLUSIVE in
   WORST-CASE O(log n) and is the gated Witness op on the DEFAULT log2(n) axis; `at(version, i)` is the
-  O(log n) point read. Recursion (build / query / path-copy) runs on the native call stack, so every
-  hot op is 0 B/op. `PST_MAX_LENGTH = 2^30-1`.
+  O(log n) point read. `query` keeps its frames in a small preallocated array and `at` is a plain loop;
+  the build and the path-copy recurse on the native call stack. So every hot op is 0 B/op.
+  `PST_MAX_LENGTH = 2^30-1`.
 
 - MergeSortTree (v0.16.0) -- the family's FIRST truly IMMUTABLE member and its FIRST offline range-RANK
   structure: a STATIC merge sort tree that answers, over any INDEX range `[lo, hi]` of a fixed sequence,
