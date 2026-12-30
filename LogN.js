@@ -285,7 +285,10 @@ export class BinaryHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (heap-array) order -- NOT
-     * sorted / pop order. O(n) cold scan, allocation-free (pass a hoisted callback).
+     * sorted / pop order. O(n) cold scan.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
      * The callback must NOT mutate the heap (push / pop / changeKey / remove / clear);
      * doing so is unsupported (unlike the iterator, forEach does not version-check).
      * @param {(id:number, key:number, heap:BinaryHeap)=>void} fn
@@ -298,7 +301,7 @@ export class BinaryHeap {
     /**
      * Iterate live entity ids in UNSPECIFIED (heap-array) order -- NOT sorted. The
      * one documented per-protocol allocator (a {value, done} per step); use forEach
-     * for the alloc-free scan. S5: captures the `_version` stamp and throws `[lite-logn]`
+     * to avoid the per-step object. S5: captures the `_version` stamp and throws `[lite-logn]`
      * if the heap is mutated mid-iteration (fail closed -- never a silently corrupt walk).
      */
     *[Symbol.iterator]() {
@@ -872,7 +875,11 @@ export class Fenwick {
     /**
      * Visit every element as `(value, index, fenwick)` for index in `[0, length)`,
      * in ascending index order. O(n log n) COLD scan (each element is an `at`
-     * walk); allocation-free in the loop body (pass a hoisted callback).
+     * walk).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * A loop of your own over `at(i)` needs no callback.
      * @param {(value:number, index:number, fenwick:Fenwick)=>void} fn
      */
     forEach(fn) {
@@ -1311,8 +1318,11 @@ export class SegmentTree {
 
     /**
      * Visit every element as `(value, index, tree)` for index in `[0, length)`, in
-     * ASCENDING leaf order. O(n) COLD scan, allocation-free in the loop body (pass
-     * a hoisted callback).
+     * ASCENDING leaf order. O(n) COLD scan.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * A loop of your own over `at(i)` needs no callback.
      * @param {(value:number, index:number, tree:SegmentTree)=>void} fn
      */
     forEach(fn) {
@@ -1814,9 +1824,11 @@ export class SkipList {
     }
 
     /**
-     * Visit every live `(key, value)` pair in ASCENDING key order. O(n) cold scan,
-     * allocation-free in the loop body (pass a hoisted callback). Unlike rangeIter
-     * this is NOT version-stamped -- mutating from within the callback is the
+     * Visit every live `(key, value)` pair in ASCENDING key order. O(n) cold scan.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 32 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Unlike rangeIter this is NOT version-stamped -- mutating from within the callback is the
      * caller's responsibility (matching the other members' forEach).
      * @param {(key:number, value:number, list:SkipList)=>void} fn
      */
@@ -2217,8 +2229,11 @@ export class Treap {
 
     /**
      * Visit every live `(key, value)` pair in ASCENDING key order. O(n) cold in-order
-     * walk (recursion depth = tree height), allocation-free in the loop body (pass a
-     * hoisted callback). Unlike rangeIter this is NOT version-stamped -- mutating from
+     * walk (recursion depth = tree height).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 32 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Unlike rangeIter this is NOT version-stamped -- mutating from
      * within the callback is the caller's responsibility (matching the other members).
      * @param {(key:number, value:number, treap:Treap)=>void} fn
      */
@@ -2554,7 +2569,7 @@ const SG_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
  * heavy ascending-insert lane. RECURSION: `delete` and `forEach` also recurse to a depth
  * equal to the tree height, which is O(log n) worst-case here (the weight balance bounds
  * it) -- strictly safer than Treap's expected bound, disclosed here + in the ADR, on the
- * native stack, so still 0 B/op.
+ * native stack, so the recursion itself allocates nothing.
  *
  * Keys and values are FINITE numbers (typeof-guarded BEFORE coercion -- Symbol / BigInt /
  * NaN / +-Infinity fail closed with a `[lite-logn]` throw). `set` on an EXISTING key
@@ -2846,8 +2861,11 @@ export class Scapegoat {
 
     /**
      * Visit every live `(key, value)` pair in ASCENDING key order. O(n) cold in-order walk
-     * (recursion depth = tree height, O(log n)), allocation-free in the loop body (pass a
-     * hoisted callback). Unlike rangeIter this is NOT version-stamped -- mutating from
+     * (recursion depth = tree height, O(log n)).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 32 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Unlike rangeIter this is NOT version-stamped -- mutating from
      * within the callback is the caller's responsibility (matching the other members).
      * @param {(key:number, value:number, tree:Scapegoat)=>void} fn
      */
@@ -3188,8 +3206,11 @@ export class MinMaxHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (heap-array) order -- NOT sorted /
-     * not pop order. O(n) cold scan, allocation-free (pass a hoisted callback). The callback
-     * must NOT mutate the heap (push / popMin / popMax / clear); doing so is unsupported
+     * not pop order. O(n) cold scan.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * The callback must NOT mutate the heap (push / popMin / popMax / clear); doing so is unsupported
      * (unlike the iterator, forEach does not version-check).
      * @param {(id:number, key:number, heap:MinMaxHeap)=>void} fn
      */
@@ -3200,8 +3221,8 @@ export class MinMaxHeap {
 
     /**
      * Iterate live entity ids in UNSPECIFIED (heap-array) order -- NOT sorted. The one
-     * documented per-protocol allocator (a {value, done} per step); use forEach for the
-     * alloc-free scan. S5: captures the `_version` stamp and throws `[lite-logn]` if the heap
+     * documented per-protocol allocator (a {value, done} per step); use forEach to
+     * avoid the per-step object. S5: captures the `_version` stamp and throws `[lite-logn]` if the heap
      * is mutated mid-iteration (fail closed -- never a silently corrupt walk).
      */
     *[Symbol.iterator]() {
@@ -3715,6 +3736,9 @@ export class SplayTree {
      * the native stack; no scratch stack allocated). Leaves `_root` / `_version` byte-
      * identical. Unlike rangeIter this is NOT version-stamped -- mutating from within the
      * callback is the caller's responsibility (matching the other members' forEach).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 48 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
      * @param {(key:number, value:number, tree:SplayTree)=>void} fn
      */
     forEach(fn) {
@@ -3728,8 +3752,8 @@ export class SplayTree {
 
     /**
      * Iterate the keys in ASCENDING order. NON-splaying (a key re-descent walk). The one
-     * documented per-protocol allocator (a {value, done} per step); use forEach for the
-     * alloc-free scan.
+     * documented per-protocol allocator (a {value, done} per step); use forEach to
+     * avoid the per-step object.
      */
     *[Symbol.iterator]() {
         const K = this._key;
@@ -4176,8 +4200,10 @@ export class BinomialHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (forest) order -- NOT sorted, NOT
-     * pop order. O(n) cold walk, allocation-free (pass a hoisted callback). Consumed
-     * heap throws.
+     * pop order. O(n) cold walk. Consumed heap throws.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
      * @param {(id:number, key:number, heap:BinomialHeap)=>void} fn
      */
     forEach(fn) {
@@ -4188,7 +4214,7 @@ export class BinomialHeap {
     /**
      * Iterate live entity ids in UNSPECIFIED (forest) order -- NOT sorted. The one
      * documented per-protocol allocator (a {value, done} per step + a sub-iterator per
-     * child list); use forEach for the alloc-free scan. Consumed heap throws.
+     * child list); use forEach to avoid these objects. Consumed heap throws.
      */
     [Symbol.iterator]() {
         if (this._consumed) return this._badConsumed();
@@ -4755,8 +4781,11 @@ export class PairingHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (forest) order -- NOT sorted, NOT pop
-     * order. O(n) cold walk, allocation-free (pass a hoisted callback). Mutating the heap
-     * from the callback (push / popMin / remove / decreaseKey / clear) is UNSUPPORTED: the
+     * order. O(n) cold walk.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Mutating the heap from the callback (push / popMin / remove / decreaseKey / clear) is UNSUPPORTED: the
      * walk always terminates and never passes a freed or sibling-owned id, but it MAY
      * throw `[lite-logn] PairingHeap mutated during forEach`, or end early / skip /
      * revisit ids. Consumed heap throws.
@@ -4770,7 +4799,7 @@ export class PairingHeap {
     /**
      * Iterate live entity ids in UNSPECIFIED (forest) order -- NOT sorted. The one
      * documented per-protocol allocator is the {value, done} per step (the walk is
-     * STACKLESS -- no sub-iterators); use forEach for the alloc-free scan. Mutating the
+     * STACKLESS -- no sub-iterators); use forEach to avoid the per-step object. Mutating the
      * heap from the loop body is UNSUPPORTED: the walk always terminates and never yields
      * a freed or sibling-owned id, but it MAY throw `[lite-logn] PairingHeap mutated
      * during iteration`, or end early / skip / revisit ids. Consumed heap throws.
@@ -5440,7 +5469,11 @@ export class FibonacciHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (forest) order -- NOT sorted, NOT pop order.
-     * O(n) cold walk, allocation-free (pass a hoisted callback). Mutating the heap from the callback
+     * O(n) cold walk.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Mutating the heap from the callback
      * (push / popMin / remove / decreaseKey / clear) is UNSUPPORTED: the walk always terminates and
      * never passes a freed or sibling-owned id, but it MAY throw `[lite-logn] FibonacciHeap mutated
      * during forEach`, or end early / skip / revisit ids. Consumed heap throws.
@@ -5454,7 +5487,7 @@ export class FibonacciHeap {
     /**
      * Iterate live entity ids in UNSPECIFIED (forest) order -- NOT sorted. The one documented
      * per-protocol allocator is the {value, done} per step (the walk is STACKLESS -- no
-     * sub-iterators); use forEach for the alloc-free scan. Mutating the heap from the loop body is
+     * sub-iterators); use forEach to avoid the per-step object. Mutating the heap from the loop body is
      * UNSUPPORTED: the walk always terminates and never yields a freed or sibling-owned id, but it
      * MAY throw `[lite-logn] FibonacciHeap mutated during iteration`, or end early / skip / revisit
      * ids. Consumed heap throws.
@@ -5977,8 +6010,11 @@ export class Fenwick2D {
     /**
      * Visit every cell as `(value, r, c, fenwick2d)` in row-major ascending order
      * (`r` outer, `c` inner). O(rows*cols*log^2 n) COLD scan (each cell re-derives
-     * its value via the `at` inclusion-exclusion); allocation-free in the loop body
-     * (pass a hoisted callback).
+     * its value via the `at` inclusion-exclusion).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * A loop of your own over `at(r, c)` needs no callback.
      * @param {(value:number, r:number, c:number, fenwick2d:Fenwick2D)=>void} fn
      */
     forEach(fn) {
@@ -6406,8 +6442,11 @@ export class SegmentTree2D {
     /**
      * Visit every cell as `(value, r, c, tree)` in ROW-MAJOR ascending order (`r`
      * outer, `c` inner) for `r` in `[0, rows)`, `c` in `[0, cols)`. O(rows*cols)
-     * COLD scan reading each leaf directly, allocation-free in the loop body (pass a
-     * hoisted callback).
+     * COLD scan reading each leaf directly.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * A loop of your own over `at(r, c)` needs no callback.
      * @param {(value:number, r:number, c:number, tree:SegmentTree2D)=>void} fn
      */
     forEach(fn) {
@@ -6579,8 +6618,9 @@ const SA_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
  * at the door of every mutating op, so Symbol / BigInt / NaN / +-Infinity fail closed --
  * null is not zero. Fixed capacity: `set` overflow throws, never silently drops.
  * `rangeIter` is a VERSION-STAMPED iterator -- any structural change mid-iteration throws
- * `[lite-logn]` rather than yield stale data. Every read op allocates ZERO bytes after
- * construction; `set` / `delete` shift in place (the `copyWithin` reuses the backing
+ * `[lite-logn]` rather than yield stale data. A point read that returns a key
+ * or value that is not a 32-bit integer (a fractional one, say) can cost a 16-byte object,
+ * even with one caller; `set` / `delete` shift in place (the `copyWithin` reuses the backing
  * store), so the O(n) write is still 0 B/op.
  */
 export class SortedArray {
@@ -6837,8 +6877,11 @@ export class SortedArray {
     /**
      * Visit every `(key, value)` pair in ASCENDING key order as `(key, value, sortedArray)`.
      * O(n) CONTIGUOUS scan -- the fastest forEach in the family (no pointer-chasing, cache-
-     * friendly), allocation-free in the loop body (pass a hoisted callback). Unlike
-     * rangeIter this is NOT version-stamped -- mutating from within the callback is the
+     * friendly).
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 32 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Unlike rangeIter this is NOT version-stamped -- mutating from within the callback is the
      * caller's responsibility (matching the other members).
      * @param {(key:number, value:number, sortedArray:SortedArray)=>void} fn
      */
@@ -10095,7 +10138,10 @@ export class QuadHeap {
 
     /**
      * Visit every live (id, key) pair in UNSPECIFIED (heap-array) order -- NOT
-     * sorted / pop order. O(n) cold scan, allocation-free (pass a hoisted callback).
+     * sorted / pop order. O(n) cold scan.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 16 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
      * The callback must NOT mutate the heap (push / pop / changeKey / remove / clear);
      * doing so is unsupported (unlike the iterator, forEach does not version-check).
      * @param {(id:number, key:number, heap:QuadHeap)=>void} fn
@@ -10108,7 +10154,7 @@ export class QuadHeap {
     /**
      * Iterate live entity ids in UNSPECIFIED (heap-array) order -- NOT sorted. The
      * one documented per-protocol allocator (a {value, done} per step); use forEach
-     * for the alloc-free scan. S5: captures the `_version` stamp and throws `[lite-logn]`
+     * to avoid the per-step object. S5: captures the `_version` stamp and throws `[lite-logn]`
      * if the heap is mutated mid-iteration (fail closed -- never a silently corrupt walk).
      */
     *[Symbol.iterator]() {

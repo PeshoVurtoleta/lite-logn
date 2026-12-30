@@ -35,6 +35,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `SegmentTree.setFrom` and `WaveletTree.quantileInto` pass a double through a caller-owned `Float64Array`.
   A call that V8 does not inline may box a fractional / large argument or return in other ops. The
   allocation table now says what its `0 B/op` counts.
+- `forEach`, all 15 classes: the docs called it allocation-free with a hoisted callback. That was wrong. Each number
+  passed to the callback that is not a 32-bit integer can cost a 16-byte object, unless V8 inlines the callback,
+  and one callback does not guarantee that. The comments in `LogN.js`, the README and `llms.txt` now say so, with
+  the most each class can cost per entry once V8 has optimized the code. The GUIDE and decisions/0002 drop the old
+  claim. `SortedArray`: the claim that every read allocates zero bytes is gone from `LogN.js`, `LogN.d.ts`, the
+  README and `llms.txt`; a returned number that is not a 32-bit integer can cost the same 16 bytes. The library's code
+  did not change.
 
 ### Testing
 
@@ -48,6 +55,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New `gcd` lanes in `test/perf/Kinds.mjs`, with a new input kind `gcf` (large values with a large common
   factor). `LCT.pathAggregate(u,v)` may now read no box or its one return box, because V8 inlines
   that call on Node 26 and not on Node 22 and 24. Every other lane keeps its budget.
+- New `test/ForEachAlloc.test.mjs` (8 tests). It reads the bytes per entry that each `forEach` comment names and
+  measures them in fresh processes, with inlining off and with six callbacks. It also refuses the old wording.
+- `test/BinaryHeapPin.test.mjs` and `test/HeapAB.test.mjs`: new hashes for the live text of the two heaps, whose
+  `forEach` and iterator comments changed. The code of both classes is still the pinned text.
 - `@zakkster/lite-o1` 1.14.1 is a new devDependency, pinned exactly: the dual-index recipe imports
   `CuckooMap` from it, and the integer-id recipe imports `BitSet`. The package still has no `dependencies`.
 

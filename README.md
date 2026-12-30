@@ -866,7 +866,7 @@ fromMatrix.rectSum(0, 0, 1, 2);            // 21
 | `at` | `at(r, c) -> number` | O(log^2 n) | The single cell = the 1x1 rectangle sum. Out-of-range coord throws. |
 | `set` | `set(r, c, value) -> this` | O(log^2 n) | Set cell `(r, c)` to `value` (ABSOLUTE), via `update(r, c, value - at(r, c))`. Non-finite value (typeof-guarded first) / out-of-range coord throw. |
 | `clear` | `clear() -> this` | O(rows*cols) | Zero every cell in place, keeping the fixed dimensions. |
-| `forEach` | `forEach(fn) -> void` | O(rows*cols*log^2 n) | Visits `(value, r, c, fenwick2d)` in row-major ascending order (`r` outer, `c` inner). 0 B/op in the loop body. |
+| `forEach` | `forEach(fn) -> void` | O(rows*cols*log^2 n) | Visits `(value, r, c, fenwick2d)` in row-major ascending order (`r` outer, `c` inner). Up to 16 B per entry: see the `forEach` note above the allocation table. |
 | `Fenwick2D.build` | `build(matrix) -> Fenwick2D` | O(rows*cols) | LINEAR bulk build in TWO SEPARATE passes (cols within each row, then rows -- fusing them double-counts). Fails closed on a non-2D-array-like, ragged rows, or any non-finite entry. |
 
 Member signatures for later members are appended here as each ships.
@@ -907,7 +907,7 @@ fromMatrix.query(0, 0, 1, 2);                         // 9
 | `update` | `update(r, c, value) -> this` | O(log^2 n) | Set cell `(r, c)` to `value` (ABSOLUTE), fixing every affected fold (inner col-tree, then outer row-tree). Non-finite value (typeof-guarded first; nonnegative integer for `gcd`) / out-of-range coord throw. |
 | `at` | `at(r, c) -> number` | O(1) | The single stored leaf value at `(r, c)`. Out-of-range coord throws. |
 | `clear` | `clear() -> this` | O(rows*cols) | Reset every cell to the fold identity, keeping the fixed dimensions and kind. |
-| `forEach` | `forEach(fn) -> void` | O(rows*cols) | Visits `(value, r, c, tree)` in row-major ascending order (`r` outer, `c` inner). 0 B/op in the loop body. |
+| `forEach` | `forEach(fn) -> void` | O(rows*cols) | Visits `(value, r, c, tree)` in row-major ascending order (`r` outer, `c` inner). Up to 16 B per entry: see the `forEach` note above the allocation table. |
 | `SegmentTree2D.build` | `build(matrix, kind) -> SegmentTree2D` | O(rows*cols) | Two-phase bottom-up bulk build (fold each row's col-tree, then the row-tree position-wise -- NOT rows*cols updates). Fails closed on a non-2D-array-like, ragged rows, or any non-finite (or out-of-domain gcd) entry. |
 
 </details>
@@ -917,7 +917,7 @@ fromMatrix.query(0, 0, 1, 2);                         // 9
 <details>
 <summary><strong>SortedArray</strong> -- Read-optimized ordered map over parallel sorted arrays -- O(log n) get / rank / successor, O(1) select / keyAt / valueAt / min / max, O(n) writes.</summary>
 
-A **dynamic, read-optimized, key -> value ordered map** over TWO parallel SORTED typed arrays: `_key` (a `Float64Array` kept ASCENDING) and `_value` (parallel, at the same index). The family's FIFTH ordered structure (after SkipList / Treap / Scapegoat / SplayTree); its differentiator is **contiguous storage**. Keys live packed in a flat array rather than scattered across pointer-chased nodes, so it is the **fastest `forEach`** (a straight cache-friendly scan), has **O(1)** `select` / `keyAt` / `valueAt` (a raw array index) and **O(1)** `min` / `max` (index `0` / `size-1`), and **O(log n)** `get` / `has` / `rank` / `successor` / `predecessor` via ONE shared branch-free lower-bound binary search (`_lb`, which the whole surface reuses). Keys are UNIQUE; `set` UPDATES the value in place when the key exists (O(log n), no shift). Keys AND values are finite numbers, typeof-guarded FIRST (before any coercion) at the door of every mutating op, so Symbol / BigInt / NaN / +-Infinity fail closed -- null is not zero. Fixed capacity: `set` overflow throws, never silently drops. Every read op allocates zero bytes after construction.
+A **dynamic, read-optimized, key -> value ordered map** over TWO parallel SORTED typed arrays: `_key` (a `Float64Array` kept ASCENDING) and `_value` (parallel, at the same index). The family's FIFTH ordered structure (after SkipList / Treap / Scapegoat / SplayTree); its differentiator is **contiguous storage**. Keys live packed in a flat array rather than scattered across pointer-chased nodes, so it is the **fastest `forEach`** (a straight cache-friendly scan), has **O(1)** `select` / `keyAt` / `valueAt` (a raw array index) and **O(1)** `min` / `max` (index `0` / `size-1`), and **O(log n)** `get` / `has` / `rank` / `successor` / `predecessor` via ONE shared branch-free lower-bound binary search (`_lb`, which the whole surface reuses). Keys are UNIQUE; `set` UPDATES the value in place when the key exists (O(log n), no shift). Keys AND values are finite numbers, typeof-guarded FIRST (before any coercion) at the door of every mutating op, so Symbol / BigInt / NaN / +-Infinity fail closed -- null is not zero. Fixed capacity: `set` overflow throws, never silently drops. A point read that returns a key or value that is not a 32-bit integer (a fractional one, say) can cost a 16-byte object, even with one caller.
 
 **Read-optimized: O(log n) reads, O(n) writes DISCLOSED.** The honest cost is the write: a genuine `set` insert shifts the tail up one slot and `delete` shifts it down one -- an in-place `copyWithin` on the preallocated column (no temp, no spread), so it is **O(n)** yet still **0 B/op**. This is the read-optimized dual of the pointer-based ordered maps: they buy O(log n) writes with pointer-chasing; SortedArray buys the fastest reads + iteration with O(n) writes. It is literally the sorted-array FOIL the earlier ordered members were measured against, now a first-class member -- the "reads dominate, writes rare" ordered map. The gated witness op is `get` (WORST-CASE O(log n), like Scapegoat.get -- deterministic, no RNG); the O(n) insert is a DISCLOSED max-single-op bar, NEVER gated. See [`decisions/0016-sortedarray.md`](./decisions/0016-sortedarray.md).
 
@@ -958,7 +958,7 @@ built.get(5);                       // -> 50
 | `min` / `max` | `min() -> number \| undefined` | O(1) | The smallest / largest key (index `0` / `size-1`); `undefined` if empty. |
 | `rangeIter` | `rangeIter(lo, hi) -> IterableIterator<number>` | O(log n + k) | Keys in `[lo, hi]` INCLUSIVE, ascending; a lower-bound seek then a contiguous walk. VERSION-STAMPED: any structural mutation mid-iteration throws `[lite-logn]` (a change made before the first `next()` is not detected). Bounds may be +-Infinity; NaN or `lo > hi` throws. |
 | `clear` | `clear() -> this` | O(1) | Resets the size counter (stale slots never read), keeping the fixed capacity; bumps the version so any live iterator fails closed. |
-| `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, sortedArray)` in ascending key order -- a CONTIGUOUS scan, the fastest forEach in the family. NOT version-stamped. 0 B/op in the loop body (pass a hoisted callback). |
+| `forEach` | `forEach(fn) -> void` | O(n) | Visits `(key, value, sortedArray)` in ascending key order -- a CONTIGUOUS scan, the fastest forEach in the family. NOT version-stamped. Up to 32 B per entry: see the `forEach` note above the allocation table. |
 | `SortedArray.build` | `build(keys, values) -> SortedArray` | O(n log n) | Bulk build from two parallel array-likes: sort once by key, load into a fresh map sized to the count. Fails closed on a non-array-like, length mismatch, a count that is not an integer in `[1, 2^31-1]`, any non-finite key / value, or a DUPLICATE key. |
 
 Member signatures for later members are appended here as each ships.
@@ -1253,56 +1253,65 @@ There is deliberately NO path fold and NO `evert` (LinkCutTree's job -- the sibl
 
 **What `0 B/op` counts.** It counts what the method itself allocates. A call that V8 does not inline may still box a fractional / large argument or return: see the Zero-GC note (S7 / S7k) at the end of Testing.
 
+**What `forEach` can allocate.** Each number passed to the callback that is not a 32-bit integer (a fractional one,
+say) can cost a 16-byte object on 64-bit Node: up to 16 B per entry in the heaps and the array trees, up to 32 B in
+the ordered maps (key and value), and up to 48 B in `SplayTree`. These figures hold once V8 has optimized the code;
+the first walks cost more. A number costs nothing only where V8 inlines the callback, which is not guaranteed even
+with one callback and usually fails with several. 32-bit integers cost nothing once V8 has optimized the code. An
+arrow function written at the call adds one closure per walk, so hoist it. `Fenwick`, `SegmentTree`, `Fenwick2D` and
+`SegmentTree2D` can be read with `at` in a loop of your own instead; that too is free only where V8 inlines `at`. The
+heaps and the ordered maps have no such replacement today.
+
 | Op class | Allocation |
 | --- | --- |
 | `BinaryHeap` / `QuadHeap` push / pop / peek / topKey / keyOf / has / changeKey / remove | 0 B/op |
 | `BinaryHeap` / `QuadHeap` constructor / `build` / `clear` | O(capacity) typed arrays, once (cold) |
 | `Fenwick` update / prefix / rangeSum / at / set | 0 B/op |
 | `Fenwick` constructor / `build` / `clear` | O(length) typed array, once (cold) |
-| `Fenwick` forEach | 0 B/op in the loop body (pass a hoisted callback) |
+| `Fenwick` forEach | up to 16 B per entry (the `forEach` note above) |
 | `SegmentTree` query / update / at | 0 B/op |
 | `SegmentTree` constructor / `build` / `clear` | O(length) typed array (`2n` cells), once (cold) |
-| `SegmentTree` forEach | 0 B/op in the loop body (pass a hoisted callback) |
+| `SegmentTree` forEach | up to 16 B per entry (the `forEach` note above) |
 | `SkipList` get / set / delete / successor / predecessor | 0 B/op (links are slot indices from a private free-list, never heap objects) |
 | `SkipList` constructor / `clear` | O(capacity) typed arrays + pool, once (cold) |
-| `SkipList` forEach | 0 B/op in the loop body (pass a hoisted callback) |
+| `SkipList` forEach | up to 32 B per entry (the `forEach` note above) |
 | `SkipList` rangeIter | one iterator + `{value, done}` per step (the documented per-protocol allocator; transient, not retained) |
 | `Treap` get / has / set / delete / rank / select / successor / predecessor | 0 B/op (nodes are slot indices; the recursive set/delete run on the native call stack, not the heap) (double arguments / returns: Zero-GC note) |
 | `Treap` constructor | O(capacity) six columns + pool, once (cold) |
 | `Treap` clear | O(n_own) cold: frees only the nodes reachable from this view's root (stackless rotate-to-vine), so a `split` sibling is untouched |
-| `Treap` forEach | 0 B/op in the loop body (recursive in-order walk, hoisted callback) |
+| `Treap` forEach | up to 32 B per entry (the `forEach` note above); a recursive in-order walk |
 | `Treap` rangeIter | one iterator + `{value, done}` per step (the documented per-protocol allocator; transient, not retained) |
 | `Treap` split / merge | 0 B/op beyond the returned Treap view(s); rewire in place, share the arena, consume the input(s) |
 | `Scapegoat` get / has / set / delete / rank / select / successor / predecessor | 0 B/op (nodes are slot indices; the rebuild reuses the preallocated `_flat` + `_stack` scratch and the native call stack, so even a rebuild storm is 0 B/op) (double arguments / returns: Zero-GC note) |
 | `Scapegoat` constructor / `clear` | O(capacity) five columns + pool + two rebuild scratch buffers, once (cold) |
-| `Scapegoat` forEach | 0 B/op in the loop body (recursive in-order walk, hoisted callback) |
+| `Scapegoat` forEach | up to 32 B per entry (the `forEach` note above); a recursive in-order walk |
 | `Scapegoat` rangeIter | one iterator + `{value, done}` per step (the documented per-protocol allocator; transient, not retained) |
 | `MinMaxHeap` push / popMin / popMax / peekMin / peekMax / peekMinKey / peekMaxKey | 0 B/op (two flat columns; the hole-punching sifts use only local scalar temporaries) |
 | `MinMaxHeap` constructor / `build` / `clear` | O(capacity) two typed arrays, once (cold) |
-| `MinMaxHeap` forEach | 0 B/op in the loop body (pass a hoisted callback) |
+| `MinMaxHeap` forEach | up to 16 B per entry (the `forEach` note above) |
 | `SplayTree` get / has / set / delete / successor / predecessor | 0 B/op (the iterative top-down splay uses the slot-0 header + two scalar hands; rotations rewrite existing slot links only -- a read splays but allocates nothing) |
 | `SplayTree` constructor / `clear` | O(capacity) four typed arrays + free-list, once (cold) |
-| `SplayTree` forEach / rangeIter / `[Symbol.iterator]` | 0 B/op in the loop body (NON-splaying key re-descent, no scratch stack; the range/iterator generator's per-step `{value, done}` is transient) |
+| `SplayTree` forEach / rangeIter / `[Symbol.iterator]` | forEach: up to 48 B per entry (the `forEach` note above); NON-splaying key re-descent, no scratch stack (the range/iterator generator's per-step `{value, done}` is transient) |
 | `BinomialHeap` push / popMin / peekMin / peekMinKey / meld | 0 B/op (five flat columns + a shared free-list; the binary-carry union, the child-reverse popMin, and the meld rewrite slot links only -- no heap object) |
 | `BinomialHeap` constructor / `arena` / `clear` | O(capacity) five typed arrays + free-list, once (cold); `clear` is an O(n) forest walk that frees only this heap's own nodes |
-| `BinomialHeap` forEach / `[Symbol.iterator]` | 0 B/op in the forEach loop body (hoisted callback); the iterator's per-step `{value, done}` + child-list sub-iterators are transient |
+| `BinomialHeap` forEach / `[Symbol.iterator]` | forEach: up to 16 B per entry (the `forEach` note above); the iterator's per-step `{value, done}` + child-list sub-iterators are transient |
 | `PairingHeap` push / popMin / decreaseKey / remove / peekMin / peekMinKey / has / keyOf / meld | 0 B/op (five flat columns + arena-wide reverse map + owner + union-find alias + a shared free-list; the two-pass combine, the O(1) cut, and the O(1) meld rewrite slot links only -- no heap object) |
 | `PairingHeap` constructor / `arena` / `clear` | O(capacity) five typed arrays + reverse map + owner + free-list, once (cold); `clear` is an O(n) forest walk that frees only this heap's own nodes |
-| `PairingHeap` forEach / `[Symbol.iterator]` | 0 B/op in the forEach loop body (hoisted callback; the STACKLESS walk allocates no sub-iterators); the iterator's per-step `{value, done}` is transient |
+| `PairingHeap` forEach / `[Symbol.iterator]` | forEach: up to 16 B per entry (the `forEach` note above), and the STACKLESS walk allocates no sub-iterators; the iterator's per-step `{value, done}` is transient |
 | `FibonacciHeap` push / popMin / decreaseKey / remove / peekMin / peekMinKey / has / keyOf / meld | 0 B/op (eight flat columns + arena-wide reverse map + owner + union-find alias + a per-arena degree bucket + a shared free-list; the degree consolidation, the iterative cascading cut, and the O(1) circular-list-concat meld rewrite slot links only -- no heap object) |
 | `FibonacciHeap` constructor / `arena` / `clear` | O(capacity) eight typed arrays + reverse map + owner + degree bucket + free-list, once (cold); `clear` is an O(n) forest walk that frees only this heap's own nodes |
-| `FibonacciHeap` forEach / `[Symbol.iterator]` | 0 B/op in the forEach loop body (hoisted callback; the STACKLESS walk allocates no sub-iterators); the iterator's per-step `{value, done}` is transient |
+| `FibonacciHeap` forEach / `[Symbol.iterator]` | forEach: up to 16 B per entry (the `forEach` note above), and the STACKLESS walk allocates no sub-iterators; the iterator's per-step `{value, done}` is transient |
 | `Fenwick2D` update / prefix / rectSum / at / set | 0 B/op (one flat `Float64Array`; the nested `i & -i` climb / descend and the inlined rectSum inclusion-exclusion use only local scalar temporaries) |
 | `Fenwick2D` constructor / `build` / `clear` | O(rows*cols) one typed array `(rows+1)*(cols+1)` cells, once (cold) |
-| `Fenwick2D` forEach | 0 B/op in the loop body (pass a hoisted callback) |
-| `SortedArray` get / has / rank / select / keyAt / valueAt / successor / predecessor / min / max | 0 B/op (two flat `Float64Array` columns; a lower-bound binary search + scalar temporaries, no pointer-chasing) |
+| `Fenwick2D` forEach | up to 16 B per entry (the `forEach` note above) |
+| `SortedArray` get / has / rank / select / keyAt / valueAt / successor / predecessor / min / max | 0 B/op (two flat `Float64Array` columns; a lower-bound binary search + scalar temporaries, no pointer-chasing); a returned key or value that is not a 32-bit integer can cost 16 B |
 | `SortedArray` set / delete | 0 B/op (the O(n) tail shift is an in-place `copyWithin` on the preallocated columns -- no temp, no spread) |
 | `SortedArray` constructor / `build` / `clear` | O(capacity) two typed arrays, once (cold); `clear` is an O(1) size reset |
-| `SortedArray` forEach | 0 B/op in the loop body (a contiguous scan; pass a hoisted callback) |
+| `SortedArray` forEach | up to 32 B per entry (the `forEach` note above); a contiguous scan |
 | `SortedArray` rangeIter | one iterator + `{value, done}` per step (the documented per-protocol allocator; transient, not retained) |
 | `SegmentTree2D` query / update / at | 0 B/op (one flat `Float64Array` of `4*rows*cols` cells; the outer row-dim / inner col-dim walks and the per-kind stores use only local scalar temporaries) |
 | `SegmentTree2D` constructor / `build` / `clear` | O(rows*cols) one typed array, once (cold) |
-| `SegmentTree2D` forEach | 0 B/op in the loop body (pass a hoisted callback) |
+| `SegmentTree2D` forEach | up to 16 B per entry (the `forEach` note above) |
 | `PersistentSegTree` query / at | 0 B/op (a read-only descent over a version's root; the iterative `_query` folds into a double accumulator, no per-level box) |
 | `PersistentSegTree` update | 0 B/op (bump-allocates ONLY preallocated node slots on the root-to-leaf path -- no `new`, no typed-array growth) |
 | `PersistentSegTree` constructor / `build` / `clear` | O(budget) three node columns + roots, once (cold); `build` seeds v0 through a module-private path after validating |

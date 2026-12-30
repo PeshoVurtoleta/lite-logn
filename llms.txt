@@ -277,8 +277,9 @@ The roster (one member per session, each landing append-only):
   `[lite-logn]`). It is literally the sorted-array FOIL the earlier ordered members were measured
   against, now a first-class member: the "reads dominate, writes rare" ordered map. Its gated witness
   op is `get` -- WORST-CASE O(log n) (like Scapegoat.get: deterministic, no RNG), on the DEFAULT
-  log2(n) axis; the O(n) set insert is a DISCLOSED max-single-op bar, NEVER gated. Zero allocation on
-  every read op; the O(n) write is still 0 B/op. `SA_MAX_CAPACITY = 2^31-1`.
+  log2(n) axis; the O(n) set insert is a DISCLOSED max-single-op bar, NEVER gated. A point read
+  that returns a key or value that is not a 32-bit integer (a fractional one, say) can cost a 16-byte
+  object, even with one caller; the O(n) write is still 0 B/op. `SA_MAX_CAPACITY = 2^31-1`.
 
 - PersistentSegTree (v0.15.0) -- the family's FIRST persistent / branching member and its FIRST
   bump/append allocator: a FULLY PERSISTENT (BRANCHING) segment tree via PATH-COPYING. Every version
@@ -1059,6 +1060,11 @@ ships.
   A call V8 does not inline may still box a fractional / large double argument or return (one HeapNumber each);
   the only zero-box siblings are `Fenwick.setFrom`, `Fenwick.searchFrom`, `SegmentTree.setFrom` and
   `WaveletTree.quantileInto`.
+- `forEach(fn)`: each number passed to `fn` that is not a 32-bit integer can cost a 16-byte object: up to 16 B per
+  entry, 32 B in SkipList / Treap / Scapegoat / SortedArray, 48 B in SplayTree. These figures hold once V8 has
+  optimized the code; the first walks cost more. A number costs nothing only where V8 inlines `fn`, which is not
+  guaranteed even with one callback and usually fails with several. Fenwick, SegmentTree, Fenwick2D and
+  SegmentTree2D can be read with `at` in a loop of your own instead; that too is free only where V8 inlines `at`.
 - `npm run bench:disclose` (repo-only, not in verify, not shipped) prints a REPORTED random-access
   curve, 2^14 -> 1e7, for 8 op-rows beyond their gated witness windows; see README "Beyond the gated window".
 

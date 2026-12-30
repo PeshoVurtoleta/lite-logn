@@ -9,8 +9,8 @@ Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 and #84 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
 #71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
-#82 (end of C), #83 (end of B) and #85 (end of B) were added after the first pass. A new entry takes the next
-free number (#86 on) and is placed at the end of its section;
+#82 (end of C), #83, #85 and #86 (end of B) were added after the first pass. A new entry takes the next
+free number (#87 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 24 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -732,6 +732,25 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Speed was not measured.
     *Source: .handoff/PLAN-gcd-inline.md; .handoff/evidence/gcd-inline/ (lanes/final-r4/,
     lanes/frozen-07dac21f/, logs/d2-bytes.log, logs/node24.log, logs/r4/, review-r2/out/); test/GcdFold.test.mjs.*
+
+86. **`forEach` was called allocation-free, and it is not.**
+    14 of the 15 `forEach` comments (all but `SplayTree`), 13 README rows and three README table cells said
+    "allocation-free" or "0 B/op, pass a hoisted callback". Each number handed to the callback that is not a 32-bit
+    integer is a 16-byte object unless V8 inlines the callback: 16 B per entry in ten classes, 32 B in the ordered
+    maps, up to 48 B in `SplayTree`. That is for optimized code; the first walks cost more.
+    The same day: "every read allocates zero bytes" in the `SortedArray` text was wrong too. With one caller, `get`,
+    `keyAt` and `valueAt` cost 16 B for a fractional result on all three Node lines.
+    Measured 2026-12-30, untimed, 8 fresh processes per cell, Node 22.23.4, 24.22.1 and 26.8.2, arm64: with two or
+    more callbacks passed through a parameter all 15 classes pay it on all three lines. ONE callback is not enough
+    either: at a constant call site 9 of 15 classes pay it on 24.22.1, 0 on the other two. Traced on `BinaryHeap`: the
+    caller stays in Maglev, and with `--no-maglev` the same cell reads 0.
+    Why no gate saw it: each torture lane uses whole numbers, which read 0 everywhere, and one callback.
+    Ruling (maintainer, 2026-12-30), Q-FE-1 (a): the docs promise nothing for one callback. A second ruling of that
+    day lets two comment passages per pinned heap change (decisions/0023, FE-DOC).
+    Gate (DETERMINISTIC): `test/ForEachAlloc.test.mjs`. It reads the bytes from the comments and measures them with
+    `alloc-per-op` (lite-utils), by the median of five windows, so one high window cannot turn it red.
+    Lesson: a claim about a callback needs at least two callbacks and fractional numbers before it is measured.
+    Limits (law 8): one host, one architecture. What one callback costs is not gated, because it differs by Node line.
 
 ---
 
