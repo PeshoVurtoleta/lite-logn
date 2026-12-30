@@ -5,7 +5,7 @@
  * session appends a type-level assertion block for its class here. ASCII-only.
  */
 
-import { VERSION, BinaryHeap, QuadHeap, Fenwick, SegmentTree, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, EulerTourTree, ETT_MAX_CAPACITY } from '../../LogN.js';
+import { VERSION, BinaryHeap, QuadHeap, Fenwick, SegmentTree, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, EulerTourTree, ETT_MAX_CAPACITY, BPlusTree } from '../../LogN.js';
 
 // VERSION is a string.
 const v: string = VERSION;
@@ -208,6 +208,44 @@ sg.get('x');
 
 // @ts-expect-error -- Scapegoat has no split (the documented asymmetry vs Treap).
 sg.split(5);
+
+// --- BPlusTree (Scapegoat's surface without alpha) ---------------------------
+const bp = new BPlusTree(1024);
+const bpSet: BPlusTree = bp.set(3, 2.5);          // fluent -> this
+const bpClear: BPlusTree = bp.clear();            // fluent -> this
+const bpg: number | undefined = bp.get(3);
+const bphas: boolean = bp.has(3);
+const bpdel: boolean = bp.delete(3);
+const bprank: number = bp.rank(3);
+const bpsel: number | undefined = bp.select(0);
+const bpsucc: number | undefined = bp.successor(3);
+const bppred: number | undefined = bp.predecessor(3);
+const bpsize: number = bp.size;
+const bpcap: number = bp.capacity;
+bp.forEach((key, value, self) => { void key; void value; void self; });
+for (const k of bp.rangeIter(-Infinity, Infinity)) { void k; }
+void bpSet; void bpClear; void bpg; void bphas; void bpdel; void bprank; void bpsel;
+void bpsucc; void bppred; void bpsize; void bpcap;
+
+// @ts-expect-error -- BPlusTree takes a single capacity argument (no alpha).
+new BPlusTree(64, 0.6);
+// Scapegoat still takes alpha.
+new Scapegoat(64, 0.6);
+
+// @ts-expect-error -- BPlusTree has no alpha.
+bp.alpha;
+
+// @ts-expect-error -- BPlusTree has no min.
+bp.min();
+
+// @ts-expect-error -- BPlusTree has no split.
+bp.split(5);
+
+// @ts-expect-error -- set value must be a number.
+bp.set(0, 'x');
+
+// @ts-expect-error -- BPlusTree key must be a number.
+bp.get('x');
 
 // --- MinMaxHeap ------------------------------------------------------------
 const mmh = new MinMaxHeap(1024);

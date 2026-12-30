@@ -422,6 +422,7 @@ for (const [name, par] of MUTANTS) {
 
 const SRC = readFileSync(new URL('../LogN.js', import.meta.url), 'utf8');
 const ANCHOR = 'export class QuadHeap {';
+const LAST_METHOD = '\n    _notMember(id) {\n';
 const count = (s, needle) => s.split(needle).length - 1;
 
 test('A4 text: anchor line occurs exactly once', () => {
@@ -430,7 +431,13 @@ test('A4 text: anchor line occurs exactly once', () => {
 
 test('A4 text: QuadHeap class text bans and requirements', () => {
     assert.equal(count(SRC, ANCHOR), 1);
-    const text = SRC.slice(SRC.indexOf(ANCHOR));
+    // The class text ends at its own closing line, the first line that is exactly `}`: classes behind
+    // QuadHeap are not part of this gate. LAST_METHOD proves that the cut is not too early.
+    const from = SRC.indexOf(ANCHOR);
+    const close = SRC.indexOf('\n}\n', from);
+    assert.ok(close > from, 'closing line of QuadHeap not found');
+    const text = SRC.slice(from, close + 3);
+    assert.equal(count(text, LAST_METHOD), 1, 'the cut does not reach the last method of QuadHeap');
     assert.equal(count(text, '((n - 2) >> 2) + 1'), 2, 'one per sift-down');
     assert.equal(count(text, 'child + 3'), 0);
     assert.equal(count(text, '(n + 2) >> 2'), 0);

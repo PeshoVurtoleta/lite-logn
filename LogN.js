@@ -4,7 +4,7 @@
  * problem AND proves its logarithm is real (the O(log n) Witness -- see
  * test/witness.mjs).
  *
- * The roster is 20 independent members (no shared mutable module state), so a
+ * The roster is 21 independent members (no shared mutable module state), so a
  * bundler that imports one drops the others (`sideEffects: false`). Members land
  * append-only, each in its own class; later fixes change prior members in place.
  * The roster:
@@ -41,6 +41,8 @@
  *   20. EulerTourTree  -- dynamic-connectivity Euler-tour tree: an UNROOTED forest under
  *                         link / cut with expected-O(log n) SUBTREE / COMPONENT folds +
  *                         read-only connected over a parent-pointer treap, zero-GC.
+ *   21. BPlusTree      -- ordered map with 16 entries per leaf, worst-case-O(log n) get / set /
+ *                         delete, zero-GC over two fixed row pools.
  *
  * The family delta: lite-o1 proves a FLAT ops/ms line on a log-x axis (the
  * constant, slope ~ 0); lite-logn proves a STRAIGHT line on that same axis (one
@@ -78,7 +80,8 @@ export const VERSION = '1.6.7';
 // CartesianTree     -- static range-minimum tree via binary-lifting LCA  (BELOW)
 // LinkCutTree       -- dynamic-topology link-cut tree, amortized-O(log n) path folds  (BELOW)
 // EulerTourTree     -- dynamic-connectivity Euler-tour tree, expected-O(log n) subtree / component folds  (BELOW)
-// QuadHeap          -- 4-ary PRESET of BinaryHeap, same surface; not a twenty-first member  (BELOW)
+// QuadHeap          -- 4-ary, same surface; a preset of BinaryHeap, not a member of its own  (BELOW)
+// BPlusTree         -- ordered map, worst-case-O(log n) get / set / delete, 16 entries per leaf  (BELOW)
 
 /** Max heap capacity: slot indices 0..cap-1 must fit the Int32Array _pos map. */
 const BH_MAX_CAPACITY = 0x7FFFFFFF; // 2^31 - 1
@@ -9944,7 +9947,7 @@ export class EulerTourTree {
 /**
  * A 4-ary PRESET of BinaryHeap: the same indexed (addressable) priority queue with the same
  * surface, fail-closed rules and throw texts (class name aside), plus a read-only `arity` (4).
- * It is a preset of BinaryHeap, not a twenty-first member. A standalone class with its own copy
+ * It is a preset of BinaryHeap, not a member of its own. A standalone class with its own copy
  * of every method: it does not inherit from BinaryHeap and BinaryHeap is unchanged by it.
  *
  * Layout: children of slot i are 4i+1..4i+4, parent (i-1)>>2, root at slot 0. The storage
@@ -10389,5 +10392,1134 @@ export class QuadHeap {
     _notMember(id) {
         throw new RangeError(
             '[lite-logn] QuadHeap.changeKey: id ' + id + ' is not in the heap');
+    }
+}
+
+/**
+ * Max BPlusTree capacity: `0x03FFFFFF` (2^26 - 1), SkipList's limit taken over; it is checked
+ * before anything is allocated. The path scratch (`_pNode` / `_pIdx`) has 8 entries, one per node
+ * level, and a tree of this capacity never has more than 8: a ninth level would need more leaves
+ * than the constructor reserves here. Every index `(row << 4) + slot` stays far below 2^31.
+ */
+const BPT_MAX_CAPACITY = 0x03FFFFFF; // 2^26 - 1
+
+/**
+ * A B+ TREE: an ordered map (key -> value) that keeps up to 16 entries side by side in one LEAF and
+ * up to 16 children in one inner NODE. It is the ordered map of this family whose `get`, `set` and
+ * `delete` are all worst-case O(log n).
+ *
+ * Honesty class: `get`, `has`, `set`, `delete`, `rank`, `select`, `successor` and `predecessor` are
+ * O(log n) WORST-case -- per operation, never merely expected or amortized. A split, a share or a
+ * fuse touches a fixed number of rows per level, and no write reaches past its own path, the rows
+ * beside it and the back link of the leaf behind those. `rangeIter` is O(log n + k) for k keys,
+ * `forEach` O(n). There is no RNG: the shape is a deterministic function of the insert / delete
+ * order. This is a bound on work, not on time.
+ *
+ * Storage: flat typed-array columns, allocated once and never grown. A ROW is one leaf or one
+ * node; row `i` of a 16-wide column is `[i << 4, (i << 4) + 16)`.
+ *   - `_lKey` / `_lVal`  Float64Array, 16 per leaf -- keys in rising order, their values.
+ *   - `_lLen`            Uint8Array, 1 per leaf    -- entries in use, 0..16.
+ *   - `_lNext` / `_lPrev` Int32Array, 1 per leaf   -- neighbour leaves in key order, -1 at the ends.
+ *   - `_nSep`            Float64Array, 16 per node -- separators, then `Infinity` up to slot 15.
+ *   - `_nChild`          Int32Array, 16 per node   -- child rows (leaves on the lowest node level).
+ *   - `_nCnt`            Uint32Array, 16 per node  -- entries below each child.
+ *   - `_nKeys`           Uint8Array, 1 per node    -- separators in use (children = separators + 1).
+ *   - `_pNode` / `_pIdx` the descent path of the running write; `_sF64` the arguments of a door.
+ * `_height` counts node levels: 0 means the root is a single leaf.
+ *
+ * Sentinels: every unused separator slot of a node in use holds `Infinity`, so the descent
+ * `while (key >= sep) i++` needs no bound check -- a finite key stops at the first sentinel. A
+ * descent for `+Infinity` would run past its node's row and end on no child at all, so no method
+ * lets it reach one: `rangeIter`, the only one that accepts it, answers `lo === Infinity` first.
+ *
+ * Fill rules. A full row splits in the middle (8 and 9). A row that falls below 8 shares with its
+ * fuller neighbour under the same parent, or fuses with it when both together hold FEWER than 16;
+ * at exactly 16 they share, so a key that comes and goes does not split and fuse the same row over
+ * and over. With two or more leaves, every leaf therefore holds 8..16 entries, except the two EDGE
+ * leaves (first and last), which may hold 1..16 because of three edge rules:
+ *   - append:  a key behind all entries of a full LAST leaf goes alone into a new last leaf;
+ *   - prepend: a key in front of all entries of a full FIRST leaf goes alone into a new first leaf;
+ *   - lazy front delete: the first leaf may shrink without help, and is freed when it is empty.
+ * They keep rising and falling fills densely packed and make emptying from the front cheap. The
+ * leaf pool is exactly sufficient, and the node pool sufficient, under these rules
+ * (decisions/0024-bplustree.md holds the proof), so a write never checks for an empty pool.
+ *
+ * Zero-GC: `set`, `delete`, `has` and `rank` are small doors. They park their arguments in `_sF64`
+ * and call the large body without arguments, so no double crosses a call V8 may not inline. A
+ * caller into which V8 does not inline the door itself still pays for the door's own arguments.
+ * `get`, `select`, `successor` and `predecessor` RETURN a number or `undefined`: a fractional
+ * answer can come back boxed, even where the call is inlined, and a fractional key can be boxed
+ * where it is not. `rangeIter` allocates per step.
+ *
+ * Entries MOVE between slots and leaves when other entries are written, so there are no stable
+ * slots and no handles; the key is the only address of an entry.
+ *
+ * Keys and values are FINITE numbers (typeof-guarded BEFORE coercion -- Symbol / BigInt / NaN /
+ * +-Infinity fail closed with a `[lite-logn]` throw). `-0` and `0` are one key; the first one
+ * stored stays. Fixed capacity: a new key on a full tree throws, never silently drops.
+ */
+export class BPlusTree {
+    /**
+     * @param {number} capacity  exact max live entries; integer in [1, 2^26-1].
+     */
+    constructor(capacity) {
+        // typeof guard BEFORE coercion (Number.isInteger is Symbol/BigInt-safe).
+        if (typeof capacity !== 'number' || !Number.isInteger(capacity) ||
+            capacity < 1 || capacity > BPT_MAX_CAPACITY) {
+            throw new RangeError(
+                '[lite-logn] BPlusTree capacity must be an integer in [1, 2^26-1], got ' +
+                String(capacity));
+        }
+        // Pools for the worst fill the edge rules allow; the two formulas and the rules belong together.
+        const leafCap = capacity <= 16 ? 1 : capacity === 17 ? 2 : (capacity + 13) >>> 3;
+        let nodeCap = 0;
+        for (let x = leafCap; x > 1; nodeCap += x) x = x < 16 ? 1 : x >>> 3;
+
+        this._cap = capacity;                          // max live entries
+        this._leafCap = leafCap;                       // leaf rows reserved
+        this._nodeCap = nodeCap;                       // node rows reserved (0: always a single leaf)
+
+        this._lKey = new Float64Array(leafCap << 4);   // keys, rising within a leaf
+        this._lVal = new Float64Array(leafCap << 4);   // value beside each key
+        this._lLen = new Uint8Array(leafCap);          // entries in each leaf
+        this._lNext = new Int32Array(leafCap);         // next leaf, -1 at the end; free-list link
+        this._lPrev = new Int32Array(leafCap);         // previous leaf, -1 at the start
+
+        this._nSep = new Float64Array(nodeCap << 4);   // separators, Infinity-padded when handed out
+        this._nChild = new Int32Array(nodeCap << 4);   // child rows; slot 0 is the free-list link
+        this._nCnt = new Uint32Array(nodeCap << 4);    // entries below each child
+        this._nKeys = new Uint8Array(nodeCap);         // separators in each node
+
+        this._pNode = new Int32Array(8);               // path scratch: node per level, root first
+        this._pIdx = new Uint8Array(8);                // path scratch: child index taken there
+        this._sF64 = new Float64Array(2);              // door scratch: [key, value]
+
+        this._root = 0;                                // node row, or leaf row when _height is 0
+        this._height = 0;                              // node levels above the leaves
+        this._size = 0;                                // live entries
+        this._version = 0;                             // iterator invalidation stamp
+        this._leafBump = 1;                            // leaf rows ever handed out; leaf 0 is the root
+        this._leafFree = -1;                           // head of the freed leaves, -1 == none
+        this._nodeBump = 0;                            // node rows ever handed out
+        this._nodeFree = -1;                           // head of the freed nodes, -1 == none
+        this._firstLeaf = 0;                           // leaf of the smallest key
+
+        this._lLen[0] = 0;
+        this._lNext[0] = -1;                           // row 0 is a valid leaf: null is not zero
+        this._lPrev[0] = -1;
+    }
+
+    /** Live entry count. O(1). */
+    get size() { return this._size; }
+
+    /** The fixed capacity this tree was sized for. O(1). */
+    get capacity() { return this._cap; }
+
+    /**
+     * Empty the tree, keeping the fixed capacity. O(1): it resets the scalars and leaf 0 and touches
+     * no other row. Old numbers stay in the columns and are never read -- a leaf is read only up to
+     * its length, and a node is padded when it is handed out. @returns {this}
+     */
+    clear() {
+        this._root = 0;
+        this._height = 0;
+        this._size = 0;
+        this._leafBump = 1;
+        this._leafFree = -1;
+        this._nodeBump = 0;
+        this._nodeFree = -1;
+        this._firstLeaf = 0;
+        this._lLen[0] = 0;
+        this._lNext[0] = -1;
+        this._lPrev[0] = -1;
+        this._version = (this._version + 1) | 0;
+        return this;
+    }
+
+    /**
+     * The value stored under `key`, or `undefined` if absent (never throws on a missing / empty
+     * query). O(log n) WORST-case. A fractional value may be returned as a boxed number (one small
+     * allocation), even where V8 inlines the call. A fractional `key` can cost one more boxed
+     * number (16 B on Node) where V8 does not inline the call. Fails closed on a non-number /
+     * non-finite key (typeof-guarded first).
+     * @param {number} key  a finite number
+     * @returns {number|undefined}
+     */
+    get(key) {
+        if (typeof key !== 'number' || key - key !== 0) return this._badKey(key);
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < key) i++;
+        if (i < len && lKey[base + i] === key) return this._lVal[base + i];
+        return undefined;
+    }
+
+    /**
+     * True iff `key` is currently in the tree. O(log n) WORST-case. Fails closed on a non-finite
+     * key (typeof-guarded first).
+     * @param {number} key  a finite number
+     * @returns {boolean}
+     */
+    has(key) {
+        if (typeof key !== 'number') return this._badKey(key);
+        this._sF64[0] = key;
+        return this._has();
+    }
+
+    /** @private body of `has`: the key comes from `_sF64`, so no double crosses the call. */
+    _has() {
+        const key = this._sF64[0];
+        if (key - key !== 0) return this._badKey(key);
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < key) i++;
+        return i < len && lKey[base + i] === key;
+    }
+
+    /**
+     * Insert `key -> value`, or UPDATE the value in place if `key` already exists. O(log n)
+     * WORST-case, splits included. Fails closed: a non-finite key or value (typeof-guarded first;
+     * if both are bad the key is reported), or a new key on a full tree, each throw `[lite-logn]`
+     * as a no-op. An update works on a full tree.
+     * @param {number} key    a finite number
+     * @param {number} value  a finite number
+     * @returns {this}
+     */
+    set(key, value) {
+        if (typeof key !== 'number' || typeof value !== 'number') return this._badSet(key, value);
+        const s = this._sF64;
+        s[0] = key;
+        s[1] = value;
+        return this._put();
+    }
+
+    /** @private body of `set`: the key and value come from `_sF64`, so no double crosses the call. */
+    _put() {
+        const key = this._sF64[0], value = this._sF64[1];
+        if (key - key !== 0 || value - value !== 0) return this._badSet(key, value);
+
+        // Descend, recording the path; the Infinity sentinel ends each scan.
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            const pNode = this._pNode;
+            const pIdx = this._pIdx;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                pNode[d] = node;
+                pIdx[d] = i;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const lVal = this._lVal;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < key) i++;
+
+        // Present: update in place, no count changes (works on a full tree too).
+        if (i < len && lKey[base + i] === key) {
+            lVal[base + i] = value;
+            this._version = (this._version + 1) | 0;
+            return this;
+        }
+
+        // Full leaf or full tree: the cold body splits or refuses; nothing is written yet.
+        if (len === 16 || this._size === this._cap) {
+            this._setSlow(node, i, depth);
+            return this;
+        }
+
+        for (let j = len; j > i; j--) {
+            lKey[base + j] = lKey[base + j - 1];
+            lVal[base + j] = lVal[base + j - 1];
+        }
+        lKey[base + i] = key;
+        lVal[base + i] = value;
+        this._lLen[node] = len + 1;
+        this._size++;
+        this._version = (this._version + 1) | 0;
+
+        // One more entry below every child on the path.
+        if (depth > 0) {
+            const nCnt = this._nCnt;
+            const pNode = this._pNode;
+            const pIdx = this._pIdx;
+            for (let d = depth - 1; d >= 0; d--) {
+                nCnt[(pNode[d] << 4) + pIdx[d]]++;
+            }
+        }
+        return this;
+    }
+
+    /**
+     * Remove `key`. O(log n) WORST-case, shares and fuses included. Idempotent: returns `false` if
+     * `key` is absent (no throw), `true` if it was present and removed. Fails closed on a
+     * non-finite key (typeof-guarded first).
+     * @param {number} key  a finite number
+     * @returns {boolean}
+     */
+    delete(key) {
+        if (typeof key !== 'number') return this._badKey(key);
+        this._sF64[0] = key;
+        return this._remove();
+    }
+
+    /** @private body of `delete`: the key comes from `_sF64`, so no double crosses the call. */
+    _remove() {
+        const key = this._sF64[0];
+        if (key - key !== 0) return this._badKey(key);
+
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            const pNode = this._pNode;
+            const pIdx = this._pIdx;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                pNode[d] = node;
+                pIdx[d] = i;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < key) i++;
+
+        if (i === len || lKey[base + i] !== key) return false;
+
+        // The leaf would fall below 8: repair in the cold body, unless it is the first leaf
+        // and keeps an entry (lazy front delete).
+        if (depth > 0 && len <= 8 && (node !== this._firstLeaf || len === 1)) {
+            this._delSlow(node, i, depth);
+            return true;
+        }
+
+        const lVal = this._lVal;
+        const last = len - 1;
+        for (let j = i; j < last; j++) {
+            lKey[base + j] = lKey[base + j + 1];
+            lVal[base + j] = lVal[base + j + 1];
+        }
+        this._lLen[node] = last;
+        this._size--;
+        this._version = (this._version + 1) | 0;
+
+        // One entry less below every child on the path.
+        if (depth > 0) {
+            const nCnt = this._nCnt;
+            const pNode = this._pNode;
+            const pIdx = this._pIdx;
+            for (let d = depth - 1; d >= 0; d--) {
+                nCnt[(pNode[d] << 4) + pIdx[d]]--;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The number of stored keys STRICTLY LESS than `x` (its rank / position). O(log n) WORST-case
+     * via the per-child counts. `x` need not be present; `rank` of the smallest key is 0, of a key
+     * past the max is `size`. Fails closed on a non-finite `x` (typeof-guarded first).
+     * @param {number} x  a finite number
+     * @returns {number} count of keys < x, in [0, size]
+     */
+    rank(x) {
+        if (typeof x !== 'number') return this._badKey(x);
+        this._sF64[0] = x;
+        return this._rank();
+    }
+
+    /** @private body of `rank`: the key comes from `_sF64`, so no double crosses the call. */
+    _rank() {
+        const x = this._sF64[0];
+        if (x - x !== 0) return this._badKey(x);
+        const nSep = this._nSep;
+        const nChild = this._nChild;
+        const nCnt = this._nCnt;
+        let node = this._root;
+        let r = 0;
+
+        // Every child passed on the way holds only keys below x.
+        for (let d = this._height; d > 0; d--) {
+            const base = node << 4;
+            let i = 0;
+            while (x >= nSep[base + i]) {
+                r += nCnt[base + i];
+                i++;
+            }
+            node = nChild[base + i];
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < x) i++;
+        return r + i;
+    }
+
+    /**
+     * The k-th smallest KEY (0-based order statistic), or `undefined` if `k` is out of range
+     * [0, size). O(log n) WORST-case via the per-child counts. A fractional key may be returned as
+     * a boxed number (one small allocation), even where V8 inlines the call. Fails closed on a
+     * non-integer `k` (typeof-guarded first); an in-type out-of-range `k` returns `undefined`.
+     * @param {number} k  integer in [0, size)
+     * @returns {number|undefined} the k-th smallest key
+     */
+    select(k) {
+        if (typeof k !== 'number' || !Number.isInteger(k)) return this._badRank(k);
+        if (k < 0 || k >= this._size) return undefined;
+        const nChild = this._nChild;
+        const nCnt = this._nCnt;
+        let node = this._root;
+
+        // k stays below the entries under `node`, so the scan ends inside its row.
+        for (let d = this._height; d > 0; d--) {
+            let p = node << 4;
+            while (k >= nCnt[p]) {
+                k -= nCnt[p];
+                p++;
+            }
+            node = nChild[p];
+        }
+        return this._lKey[(node << 4) + k];
+    }
+
+    /**
+     * The smallest key STRICTLY greater than `key`, or `undefined` if none. O(log n) WORST-case:
+     * one descent, then at most one hop to the next leaf. `key` itself need not be present. A
+     * fractional answer may be boxed (one small allocation). A fractional `key` can cost one more
+     * boxed number (16 B on Node) where V8 does not inline the call. Fails closed on a non-finite
+     * key (typeof-guarded first).
+     * @param {number} key  a finite number
+     * @returns {number|undefined}
+     */
+    successor(key) {
+        if (typeof key !== 'number' || key - key !== 0) return this._badKey(key);
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const len = this._lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] <= key) i++;
+        if (i < len) return lKey[base + i];
+
+        // Nothing greater in this leaf: the answer is the first key of the next one.
+        const next = this._lNext[node];
+        return next === -1 ? undefined : lKey[next << 4];
+    }
+
+    /**
+     * The largest key STRICTLY less than `key`, or `undefined` if none. O(log n) WORST-case: one
+     * descent, then at most one hop to the previous leaf. `key` itself need not be present. A
+     * fractional answer may be boxed (one small allocation). A fractional `key` can cost one more
+     * boxed number (16 B on Node) where V8 does not inline the call. Fails closed on a non-finite
+     * key (typeof-guarded first).
+     * @param {number} key  a finite number
+     * @returns {number|undefined}
+     */
+    predecessor(key) {
+        if (typeof key !== 'number' || key - key !== 0) return this._badKey(key);
+        const depth = this._height;
+        let node = this._root;
+
+        if (depth > 0) {
+            const nSep = this._nSep;
+            const nChild = this._nChild;
+            for (let d = 0; d < depth; d++) {
+                const base = node << 4;
+                let i = 0;
+                while (key >= nSep[base + i]) i++;
+                node = nChild[base + i];
+            }
+        }
+
+        const base = node << 4;
+        const lKey = this._lKey;
+        const lLen = this._lLen;
+        const len = lLen[node];
+        let i = 0;
+        while (i < len && lKey[base + i] < key) i++;
+        if (i > 0) return lKey[base + i - 1];
+
+        // Nothing smaller in this leaf: the answer is the last key IN USE of the previous one.
+        const prev = this._lPrev[node];
+        return prev === -1 ? undefined : lKey[(prev << 4) + lLen[prev] - 1];
+    }
+
+    /**
+     * A VERSION-STAMPED iterator over the keys in `[lo, hi]` INCLUSIVE, ascending. O(log n + k) for
+     * k keys: one descent to the start, then a walk along the leaf links. Bounds may be any number
+     * INCLUDING +-Infinity (an unbounded end); `NaN` fails closed, as does `lo > hi`, both when
+     * `rangeIter` is called. The start is searched, and the tree's version read, at the FIRST
+     * `next()`; after any later write (an overwrite and `clear()` included) the next `next()` of a
+     * walk that has not ended throws `[lite-logn]` rather than yield stale data, also when the last
+     * key was already yielded. A walk that has ended stays ended. NOT garbage-free: the generator
+     * object, and the {value, done} of each step, are allocated.
+     * @param {number} lo  lower bound (inclusive); may be -Infinity
+     * @param {number} hi  upper bound (inclusive); may be +Infinity
+     * @returns {IterableIterator<number>} the keys in [lo, hi], ascending
+     */
+    rangeIter(lo, hi) {
+        if (typeof lo !== 'number' || Number.isNaN(lo)) return this._badBound(lo);
+        if (typeof hi !== 'number' || Number.isNaN(hi)) return this._badBound(hi);
+        if (lo > hi) return this._badRange(lo, hi);
+        return this._rangeGen(lo, hi);
+    }
+
+    /** @private version-stamped range generator (see rangeIter). */
+    *_rangeGen(lo, hi) {
+        // No stored key can match. This must come before the descent: one for +Infinity runs past its
+        // node's row and returns child `undefined`, and the leaf walk below, started there, never ends.
+        if (lo === Infinity || hi === -Infinity) return;
+
+        const ver = this._version;
+        const nSep = this._nSep;
+        const nChild = this._nChild;
+        let leaf = this._root;
+        for (let d = this._height; d > 0; d--) {
+            const base = leaf << 4;
+            let s = 0;
+            while (lo >= nSep[base + s]) s++;
+            leaf = nChild[base + s];
+        }
+
+        const lKey = this._lKey;
+        const lLen = this._lLen;
+        const lNext = this._lNext;
+        let i = 0;
+        while (i < lLen[leaf] && lKey[(leaf << 4) + i] < lo) i++;
+
+        while (leaf !== -1) {
+            const base = leaf << 4;
+            const len = lLen[leaf];
+            while (i < len) {
+                const key = lKey[base + i];
+                if (key > hi) return;
+                yield key;
+                if (this._version !== ver) { // on every resume, before the advance
+                    throw new Error('[lite-logn] BPlusTree mutated during iteration');
+                }
+                i++;
+            }
+            leaf = lNext[leaf];
+            i = 0;
+        }
+    }
+
+    /**
+     * Visit every live `(key, value)` pair in ASCENDING key order. O(n) cold walk along the leaf
+     * links, no recursion.
+     * Each number passed to `fn` that is not a 32-bit integer (a fractional one, say) can cost a
+     * 16-byte object, up to 32 B per entry here. It costs nothing only where V8 inlines `fn`, which
+     * is not guaranteed even with one callback and usually fails with several.
+     * Unlike rangeIter this is NOT version-stamped: overwriting values from within the callback
+     * works, but adding or removing keys there is the caller's responsibility -- entries move and
+     * leaves are freed, so the walk may skip or repeat some, or pass entries already removed, even
+     * before the walk began.
+     * @param {(key:number, value:number, tree:BPlusTree)=>void} fn
+     */
+    forEach(fn) {
+        const lKey = this._lKey;
+        const lVal = this._lVal;
+        const lLen = this._lLen;
+        const lNext = this._lNext;
+        let leaf = this._firstLeaf;
+        while (leaf !== -1) {
+            const base = leaf << 4;
+            // The length is read at every step: `fn` may shorten this leaf.
+            for (let i = 0; i < lLen[leaf]; i++) fn(lKey[base + i], lVal[base + i], this);
+            leaf = lNext[leaf];
+        }
+    }
+
+    // ---- private row pools (free lists inside the columns; a bump index hands out unused rows) ----
+    // Running out is not checked: the constructor reserves enough for every reachable shape.
+
+    /** @private take a leaf row: a freed one (linked through `_lNext`), else the next unused one. */
+    _allocLeaf() {
+        const f = this._leafFree;
+        if (f !== -1) {
+            this._leafFree = this._lNext[f];
+            return f;
+        }
+        return this._leafBump++;
+    }
+
+    /** @private give a leaf row back. */
+    _freeLeaf(id) {
+        this._lNext[id] = this._leafFree;
+        this._leafFree = id;
+    }
+
+    /** @private take a node row: a freed one (linked through its first child slot), else an unused one. */
+    _allocNode() {
+        const f = this._nodeFree;
+        if (f !== -1) {
+            this._nodeFree = this._nChild[f << 4];
+            return f;
+        }
+        return this._nodeBump++;
+    }
+
+    /** @private give a node row back. */
+    _freeNode(id) {
+        this._nChild[id << 4] = this._nodeFree;
+        this._nodeFree = id;
+    }
+
+    // ---- private structure (cold bodies: every split, share and fuse) ----
+
+    /**
+     * @private Insert the new key of `_sF64` at slot `pos` of the FULL leaf `leaf`, `depth` levels
+     * below the root on the recorded path, or refuse on a full tree before the first write. Only
+     * small integers cross this call. Splits climb the path, at most one per level. 0 B/op.
+     */
+    _setSlow(leaf, pos, depth) {
+        if (this._size === this._cap) return this._full();
+
+        const key = this._sF64[0];
+        const value = this._sF64[1];
+
+        const lKey = this._lKey;
+        const lVal = this._lVal;
+        const lLen = this._lLen;
+        const lNext = this._lNext;
+        const lPrev = this._lPrev;
+
+        const lBase = leaf << 4;
+        let rightChild;
+        let leftCount;
+        let rightCount;
+        let sep;
+
+        // Prepend rule: the full first leaf stays full, the key goes alone into a new first leaf.
+        if (lPrev[leaf] === -1 && pos === 0) {
+            const left = this._allocLeaf();
+            lPrev[left] = -1;
+            lNext[left] = leaf;
+            lPrev[leaf] = left;
+            this._firstLeaf = left;
+            const pBase0 = left << 4;
+            lKey[pBase0] = key;
+            lVal[pBase0] = value;
+            lLen[left] = 1;
+            leftCount = 1;
+            rightCount = 16;
+            rightChild = leaf;
+            sep = lKey[lBase];
+            if (depth === 0) {
+                this._root = left;
+            } else {
+                this._nChild[(this._pNode[depth - 1] << 4) + this._pIdx[depth - 1]] = left;
+            }
+        } else {
+            // Every other split puts the new leaf behind the old one.
+            const right = this._allocLeaf();
+            const next = lNext[leaf];
+            lNext[right] = next;
+            lPrev[right] = leaf;
+            lNext[leaf] = right;
+            if (next !== -1) lPrev[next] = right;
+
+            const rBase = right << 4;
+            rightChild = right;
+
+            // Append rule: the full last leaf stays full. Otherwise split into 8 and 9.
+            if (next === -1 && pos === 16) {
+                lKey[rBase] = key;
+                lVal[rBase] = value;
+                lLen[right] = 1;
+                leftCount = 16;
+                rightCount = 1;
+                sep = key;
+            } else if (pos < 8) {
+                for (let j = 0; j < 9; j++) {
+                    lKey[rBase + j] = lKey[lBase + 7 + j];
+                    lVal[rBase + j] = lVal[lBase + 7 + j];
+                }
+                for (let j = 7; j > pos; j--) {
+                    lKey[lBase + j] = lKey[lBase + j - 1];
+                    lVal[lBase + j] = lVal[lBase + j - 1];
+                }
+                lKey[lBase + pos] = key;
+                lVal[lBase + pos] = value;
+                lLen[leaf] = 8;
+                lLen[right] = 9;
+                leftCount = 8;
+                rightCount = 9;
+                sep = lKey[rBase];
+            } else {
+                const rPos = pos - 8;
+                for (let j = 0; j < rPos; j++) {
+                    lKey[rBase + j] = lKey[lBase + 8 + j];
+                    lVal[rBase + j] = lVal[lBase + 8 + j];
+                }
+                lKey[rBase + rPos] = key;
+                lVal[rBase + rPos] = value;
+                for (let j = rPos; j < 8; j++) {
+                    lKey[rBase + j + 1] = lKey[lBase + 8 + j];
+                    lVal[rBase + j + 1] = lVal[lBase + 8 + j];
+                }
+                lLen[leaf] = 8;
+                lLen[right] = 9;
+                leftCount = 8;
+                rightCount = 9;
+                sep = lKey[rBase];
+            }
+        }
+
+        this._size++;
+        this._version = (this._version + 1) | 0;
+
+        const nSep = this._nSep;
+        const nChild = this._nChild;
+        const nCnt = this._nCnt;
+        const nKeys = this._nKeys;
+        const pNode = this._pNode;
+        const pIdx = this._pIdx;
+
+        // Hand (sep, rightChild, both counts) to the parent; a full parent splits and passes its own up.
+        for (let d = depth - 1; d >= 0; d--) {
+            const parent = pNode[d];
+            const idx = pIdx[d];
+            const pBase = parent << 4;
+            const k = nKeys[parent];
+
+            if (k < 15) {
+                for (let j = k; j > idx; j--) {
+                    nSep[pBase + j] = nSep[pBase + j - 1];
+                }
+                nSep[pBase + idx] = sep;
+
+                for (let j = k + 1; j > idx + 1; j--) {
+                    nChild[pBase + j] = nChild[pBase + j - 1];
+                    nCnt[pBase + j] = nCnt[pBase + j - 1];
+                }
+                nCnt[pBase + idx] = leftCount;
+                nChild[pBase + idx + 1] = rightChild;
+                nCnt[pBase + idx + 1] = rightCount;
+                nKeys[parent] = k + 1;
+
+                // The split ends here: the levels above only gain one entry.
+                for (let a = d - 1; a >= 0; a--) {
+                    nCnt[(pNode[a] << 4) + pIdx[a]]++;
+                }
+                return;
+            }
+
+            nCnt[pBase + idx] = leftCount;
+            const newNode = this._allocNode();
+            const nBase = newNode << 4;
+            let upSep;
+
+            // 16 children plus one: 8 stay, 9 move; which side the new child falls on picks the case.
+            if (idx < 7) {
+                upSep = nSep[pBase + 6];
+                for (let j = 0; j < 8; j++) nSep[nBase + j] = nSep[pBase + 7 + j];
+                for (let j = 0; j < 9; j++) {
+                    nChild[nBase + j] = nChild[pBase + 7 + j];
+                    nCnt[nBase + j] = nCnt[pBase + 7 + j];
+                }
+                for (let j = 6; j > idx; j--) nSep[pBase + j] = nSep[pBase + j - 1];
+                nSep[pBase + idx] = sep;
+                for (let j = 7; j > idx + 1; j--) {
+                    nChild[pBase + j] = nChild[pBase + j - 1];
+                    nCnt[pBase + j] = nCnt[pBase + j - 1];
+                }
+                nChild[pBase + idx + 1] = rightChild;
+                nCnt[pBase + idx + 1] = rightCount;
+            } else if (idx === 7) {
+                upSep = sep;
+                for (let j = 0; j < 8; j++) nSep[nBase + j] = nSep[pBase + 7 + j];
+                nChild[nBase] = rightChild;
+                nCnt[nBase] = rightCount;
+                for (let j = 0; j < 8; j++) {
+                    nChild[nBase + 1 + j] = nChild[pBase + 8 + j];
+                    nCnt[nBase + 1 + j] = nCnt[pBase + 8 + j];
+                }
+            } else {
+                upSep = nSep[pBase + 7];
+                const sPos = idx - 8;
+                for (let j = 0; j < sPos; j++) nSep[nBase + j] = nSep[pBase + 8 + j];
+                nSep[nBase + sPos] = sep;
+                for (let j = sPos; j < 7; j++) nSep[nBase + j + 1] = nSep[pBase + 8 + j];
+                for (let j = 0; j <= sPos; j++) {
+                    nChild[nBase + j] = nChild[pBase + 8 + j];
+                    nCnt[nBase + j] = nCnt[pBase + 8 + j];
+                }
+                nChild[nBase + sPos + 1] = rightChild;
+                nCnt[nBase + sPos + 1] = rightCount;
+                for (let j = sPos + 1; j < 8; j++) {
+                    nChild[nBase + j + 1] = nChild[pBase + 8 + j];
+                    nCnt[nBase + j + 1] = nCnt[pBase + 8 + j];
+                }
+            }
+
+            nKeys[parent] = 7;
+            nKeys[newNode] = 8;
+            // Restore the sentinels of both halves.
+            for (let j = 7; j < 16; j++) nSep[pBase + j] = Infinity;
+            for (let j = 8; j < 16; j++) nSep[nBase + j] = Infinity;
+
+            let sumL = 0;
+            for (let j = 0; j < 8; j++) sumL += nCnt[pBase + j];
+            let sumR = 0;
+            for (let j = 0; j < 9; j++) sumR += nCnt[nBase + j];
+
+            leftCount = sumL;
+            rightCount = sumR;
+            rightChild = newNode;
+            sep = upSep;
+        }
+
+        // The old root was split: grow one level.
+        const newRoot = this._allocNode();
+        const nrBase = newRoot << 4;
+        nSep[nrBase] = sep;
+        for (let j = 1; j < 16; j++) nSep[nrBase + j] = Infinity;
+        nChild[nrBase] = this._root;
+        nChild[nrBase + 1] = rightChild;
+        nCnt[nrBase] = leftCount;
+        nCnt[nrBase + 1] = rightCount;
+        nKeys[newRoot] = 1;
+        this._root = newRoot;
+        this._height = depth + 1;
+    }
+
+    /**
+     * @private Remove slot `pos` of leaf `leaf` when that leaves the leaf thin (or an edge leaf
+     * empty) in a tree of two or more leaves, and repair the path: share or fuse, level by level.
+     * Only small integers cross this call. 0 B/op.
+     */
+    _delSlow(leaf, pos, depth) {
+        const lKey = this._lKey;
+        const lVal = this._lVal;
+        const lLen = this._lLen;
+        const lNext = this._lNext;
+        const lPrev = this._lPrev;
+        const nSep = this._nSep;
+        const nChild = this._nChild;
+        const nCnt = this._nCnt;
+        const nKeys = this._nKeys;
+        const pNode = this._pNode;
+        const pIdx = this._pIdx;
+
+        const base = leaf << 4;
+        const newLen = lLen[leaf] - 1;
+        for (let j = pos; j < newLen; j++) {
+            lKey[base + j] = lKey[base + j + 1];
+            lVal[base + j] = lVal[base + j + 1];
+        }
+        lLen[leaf] = newLen;
+        this._size--;
+        this._version = (this._version + 1) | 0;
+
+        const parent = pNode[depth - 1];
+        const idx = pIdx[depth - 1];
+        const pBase = parent << 4;
+        const pKeys = nKeys[parent];
+        let remSepIdx;
+
+        // An emptied first leaf is freed and its right neighbour under the same parent takes slot 0.
+        if (newLen === 0 && leaf === this._firstLeaf) {
+            const next = lNext[leaf];
+            this._firstLeaf = next;
+            lPrev[next] = -1;
+            this._freeLeaf(leaf);
+            nChild[pBase] = nChild[pBase + 1];
+            nCnt[pBase] = nCnt[pBase + 1];
+            remSepIdx = 0;
+        } else {
+            // Pair the leaf with its fuller neighbour under this parent; a tie takes the left one.
+            let leftIdx;
+            if (idx === 0) leftIdx = 0;
+            else if (idx === pKeys) leftIdx = idx - 1;
+            else leftIdx = lLen[nChild[pBase + idx - 1]] >= lLen[nChild[pBase + idx + 1]] ? idx - 1 : idx;
+
+            const L = nChild[pBase + leftIdx];
+            const R = nChild[pBase + leftIdx + 1];
+            const lenL = lLen[L];
+            const lenR = lLen[R];
+            const total = lenL + lenR;
+            const bL = L << 4;
+            const bR = R << 4;
+
+            // 16 or more: share evenly (the right one gets the odd entry). Fewer: fuse into the left one.
+            if (total >= 16) {
+                const targetL = total >>> 1;
+                const targetR = total - targetL;
+
+                if (lenL < targetL) {
+                    const move = targetL - lenL;
+                    for (let j = 0; j < move; j++) {
+                        lKey[bL + lenL + j] = lKey[bR + j];
+                        lVal[bL + lenL + j] = lVal[bR + j];
+                    }
+                    for (let j = 0; j < targetR; j++) {
+                        lKey[bR + j] = lKey[bR + move + j];
+                        lVal[bR + j] = lVal[bR + move + j];
+                    }
+                } else {
+                    const move = lenL - targetL;
+                    for (let j = lenR - 1; j >= 0; j--) {
+                        lKey[bR + j + move] = lKey[bR + j];
+                        lVal[bR + j + move] = lVal[bR + j];
+                    }
+                    for (let j = 0; j < move; j++) {
+                        lKey[bR + j] = lKey[bL + targetL + j];
+                        lVal[bR + j] = lVal[bL + targetL + j];
+                    }
+                }
+
+                lLen[L] = targetL;
+                lLen[R] = targetR;
+                nSep[pBase + leftIdx] = lKey[bR];
+                nCnt[pBase + leftIdx] = targetL;
+                nCnt[pBase + leftIdx + 1] = targetR;
+
+                for (let a = depth - 2; a >= 0; a--) {
+                    nCnt[(pNode[a] << 4) + pIdx[a]]--;
+                }
+                return;
+            }
+
+            for (let j = 0; j < lenR; j++) {
+                lKey[bL + lenL + j] = lKey[bR + j];
+                lVal[bL + lenL + j] = lVal[bR + j];
+            }
+            lLen[L] = total;
+
+            const nextR = lNext[R];
+            lNext[L] = nextR;
+            if (nextR !== -1) lPrev[nextR] = L;
+            this._freeLeaf(R);
+
+            nCnt[pBase + leftIdx] = total;
+            remSepIdx = leftIdx;
+        }
+
+        // A child is gone: close the gap in its node, and repair upwards while a node falls below 8 children.
+        for (let d = depth - 1; d >= 0; d--) {
+            const node = pNode[d];
+            const nBase = node << 4;
+            const newK = nKeys[node] - 1;
+
+            for (let j = remSepIdx; j < newK; j++) {
+                nSep[nBase + j] = nSep[nBase + j + 1];
+                nChild[nBase + j + 1] = nChild[nBase + j + 2];
+                nCnt[nBase + j + 1] = nCnt[nBase + j + 2];
+            }
+            nKeys[node] = newK;
+            nSep[nBase + newK] = Infinity;
+
+            if (d === 0) {
+                // A root with one child left is replaced by that child.
+                if (newK === 0) {
+                    this._root = nChild[nBase];
+                    this._height = depth - 1;
+                    this._freeNode(node);
+                }
+                return;
+            }
+
+            if (newK >= 7) {
+                for (let a = d - 1; a >= 0; a--) {
+                    nCnt[(pNode[a] << 4) + pIdx[a]]--;
+                }
+                return;
+            }
+
+            const gp = pNode[d - 1];
+            const gIdx = pIdx[d - 1];
+            const gBase = gp << 4;
+            const gKeys = nKeys[gp];
+
+            // The same share-or-fuse rule, one level up: children instead of entries.
+            let lIdx;
+            if (gIdx === 0) lIdx = 0;
+            else if (gIdx === gKeys) lIdx = gIdx - 1;
+            else lIdx = nKeys[nChild[gBase + gIdx - 1]] >= nKeys[nChild[gBase + gIdx + 1]] ? gIdx - 1 : gIdx;
+
+            const nL = nChild[gBase + lIdx];
+            const nR = nChild[gBase + lIdx + 1];
+            const cL = nKeys[nL] + 1;
+            const cR = nKeys[nR] + 1;
+            const totC = cL + cR;
+            const nbL = nL << 4;
+            const nbR = nR << 4;
+
+            if (totC >= 16) {
+                const targetL = totC >>> 1;
+                const targetR = totC - targetL;
+                const parentSep = nSep[gBase + lIdx];
+                let newParentSep;
+
+                if (cL < targetL) {
+                    const move = targetL - cL;
+                    nSep[nbL + cL - 1] = parentSep;
+                    for (let j = 0; j < move - 1; j++) nSep[nbL + cL + j] = nSep[nbR + j];
+                    newParentSep = nSep[nbR + move - 1];
+                    for (let j = 0; j < targetR - 1; j++) nSep[nbR + j] = nSep[nbR + move + j];
+                    for (let j = 0; j < move; j++) {
+                        nChild[nbL + cL + j] = nChild[nbR + j];
+                        nCnt[nbL + cL + j] = nCnt[nbR + j];
+                    }
+                    for (let j = 0; j < targetR; j++) {
+                        nChild[nbR + j] = nChild[nbR + move + j];
+                        nCnt[nbR + j] = nCnt[nbR + move + j];
+                    }
+                } else {
+                    const move = cL - targetL;
+                    for (let j = cR - 2; j >= 0; j--) nSep[nbR + j + move] = nSep[nbR + j];
+                    nSep[nbR + move - 1] = parentSep;
+                    for (let j = 0; j < move - 1; j++) nSep[nbR + j] = nSep[nbL + targetL + j];
+                    newParentSep = nSep[nbL + targetL - 1];
+                    for (let j = cR - 1; j >= 0; j--) {
+                        nChild[nbR + j + move] = nChild[nbR + j];
+                        nCnt[nbR + j + move] = nCnt[nbR + j];
+                    }
+                    for (let j = 0; j < move; j++) {
+                        nChild[nbR + j] = nChild[nbL + targetL + j];
+                        nCnt[nbR + j] = nCnt[nbL + targetL + j];
+                    }
+                }
+
+                nKeys[nL] = targetL - 1;
+                nKeys[nR] = targetR - 1;
+                for (let j = targetL - 1; j < 16; j++) nSep[nbL + j] = Infinity;
+                for (let j = targetR - 1; j < 16; j++) nSep[nbR + j] = Infinity;
+                nSep[gBase + lIdx] = newParentSep;
+
+                let sumL = 0;
+                for (let j = 0; j < targetL; j++) sumL += nCnt[nbL + j];
+                let sumR = 0;
+                for (let j = 0; j < targetR; j++) sumR += nCnt[nbR + j];
+                nCnt[gBase + lIdx] = sumL;
+                nCnt[gBase + lIdx + 1] = sumR;
+
+                for (let a = d - 2; a >= 0; a--) {
+                    nCnt[(pNode[a] << 4) + pIdx[a]]--;
+                }
+                return;
+            }
+
+            nSep[nbL + cL - 1] = nSep[gBase + lIdx];
+            for (let j = 0; j < cR - 1; j++) nSep[nbL + cL + j] = nSep[nbR + j];
+            for (let j = 0; j < cR; j++) {
+                nChild[nbL + cL + j] = nChild[nbR + j];
+                nCnt[nbL + cL + j] = nCnt[nbR + j];
+            }
+            nKeys[nL] = totC - 1;
+            this._freeNode(nR);
+
+            nCnt[gBase + lIdx] = nCnt[gBase + lIdx] + nCnt[gBase + lIdx + 1] - 1;
+            remSepIdx = lIdx;
+        }
+    }
+
+    // ---- cold path only: throw builders (string concat off the hot body) ----
+
+    /** @private at least one argument of `set` is bad: report the key if it is, else the value. */
+    _badSet(key, value) {
+        if (typeof key !== 'number' || !Number.isFinite(key)) return this._badKey(key);
+        return this._badValue(value);
+    }
+
+    /** @private */
+    _badKey(key) {
+        throw new TypeError(
+            '[lite-logn] BPlusTree key must be a finite number, got ' + String(key));
+    }
+
+    /** @private */
+    _badValue(value) {
+        throw new TypeError(
+            '[lite-logn] BPlusTree value must be a finite number, got ' + String(value));
+    }
+
+    /** @private */
+    _badRank(k) {
+        throw new TypeError(
+            '[lite-logn] BPlusTree select index must be an integer, got ' + String(k));
+    }
+
+    /** @private */
+    _badBound(b) {
+        throw new TypeError(
+            '[lite-logn] BPlusTree rangeIter bound must be a number (not NaN), got ' + String(b));
+    }
+
+    /** @private */
+    _badRange(lo, hi) {
+        throw new RangeError(
+            '[lite-logn] BPlusTree rangeIter needs lo <= hi, got lo=' + String(lo) +
+            ' hi=' + String(hi));
+    }
+
+    /** @private */
+    _full() {
+        throw new RangeError('[lite-logn] BPlusTree full (capacity ' + this._cap + ')');
     }
 }

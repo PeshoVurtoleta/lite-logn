@@ -1,4 +1,4 @@
-// ForEachAlloc.test.mjs -- DETERMINISTIC gate: what `forEach` may allocate, in all 15 classes that have it.
+// ForEachAlloc.test.mjs -- DETERMINISTIC gate: what `forEach` may allocate, in all 16 classes that have it.
 //
 // Every `forEach` comment in LogN.js names a number, "up to N B per entry". This file reads N from the comment
 // and measures it, untimed, with `alloc-per-op` of @zakkster/lite-utils, one fresh process per cell
@@ -151,9 +151,9 @@ test('one high window does not move a reading, a cost in every window does, a mi
     }
 });
 
-test('all 15 forEach comments name the bytes per entry', () => {
-    assert.equal(NAMES.length, 15);
-    assert.equal(SRC.split('\n    forEach(fn) {\n').length - 1, 15, 'every forEach belongs to an exported class');
+test('all 16 forEach comments name the bytes per entry', () => {
+    assert.equal(NAMES.length, 16);
+    assert.equal(SRC.split('\n    forEach(fn) {\n').length - 1, 16, 'every forEach belongs to an exported class');
     for (const c of NAMES) {
         assert.ok([16, 32, 48].includes(documented(DOCS[c])), c);
         assert.ok(!FREE.test(DOCS[c]), c + ': claims no allocation');

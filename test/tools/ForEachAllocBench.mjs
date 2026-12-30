@@ -35,7 +35,7 @@ const MAKE = {
     SegmentTree2D: (f) => grid(f, new L.SegmentTree2D(SIDE, SIDE, 'sum'), 'update'),
     SkipList: (f) => map(f, new L.SkipList(N)), Treap: (f) => map(f, new L.Treap(N)),
     Scapegoat: (f) => map(f, new L.Scapegoat(N)), SplayTree: (f) => map(f, new L.SplayTree(N)),
-    SortedArray: (f) => map(f, new L.SortedArray(N)),
+    SortedArray: (f) => map(f, new L.SortedArray(N)), BPlusTree: (f) => map(f, new L.BPlusTree(N)),
     CTL0: () => control(0), CTL1: () => control(1), CTL2: () => control(2),
 };
 

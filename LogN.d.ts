@@ -1039,3 +1039,55 @@ export class QuadHeap {
         capacity: number,
     ): QuadHeap;
 }
+
+/**
+ * A B+ tree: an ordered map key -> value that keeps up to 16 entries side by side in one leaf.
+ * get / has / set / delete / rank / select / successor / predecessor are WORST-case O(log n), per
+ * operation, never merely expected or amortized. No RNG: the shape is a deterministic function of
+ * the insert / delete order. Leaves and nodes are rows of flat typed-array columns that the
+ * constructor allocates once. Keys and values are finite numbers (typeof-guarded before coercion;
+ * Symbol / BigInt / NaN / +-Infinity fail closed). set on an existing key updates the value in
+ * place, on a full tree too; a new key on a full tree throws. Entries move when other entries are
+ * written, so there are no stable slots and no handles. A fractional answer of get / select /
+ * successor / predecessor can come back as a boxed number, each fractional argument (key, value or
+ * x) can cost a 16-byte boxed number where V8 does not inline the call, and rangeIter allocates per
+ * step. There are no split / merge methods.
+ */
+export class BPlusTree {
+    /** @param capacity exact max live entries; integer in [1, 2^26-1]. */
+    constructor(capacity: number);
+
+    /** Live entry count. */
+    readonly size: number;
+    /** The fixed capacity this tree was sized for. */
+    readonly capacity: number;
+
+    /** The value under key, or undefined if absent (no throw). Non-finite key throws. */
+    get(key: number): number | undefined;
+    /** True iff key is currently stored. Non-finite key throws. */
+    has(key: number): boolean;
+    /** Insert key -> value, or update the value in place if key exists. Non-finite
+     *  key/value throws; a new key on a full tree throws. */
+    set(key: number, value: number): this;
+    /** Remove key; true if it was present, false if absent (idempotent). Non-finite key throws. */
+    delete(key: number): boolean;
+    /** Count of stored keys strictly less than x (its rank), in [0, size]. Non-finite x throws. */
+    rank(x: number): number;
+    /** The k-th smallest key (0-based), or undefined if k is out of [0, size). Non-integer k throws. */
+    select(k: number): number | undefined;
+    /** The smallest key strictly greater than key, or undefined. Non-finite key throws. */
+    successor(key: number): number | undefined;
+    /** The largest key strictly less than key, or undefined. Non-finite key throws. */
+    predecessor(key: number): number | undefined;
+    /** A version-stamped iterator over keys in [lo, hi] inclusive, ascending. Bounds
+     *  may be +-Infinity (unbounded ends); NaN or lo > hi throws; mutation during
+     *  iteration throws; a change made before the first next() is not detected. */
+    rangeIter(lo: number, hi: number): IterableIterator<number>;
+    /** Visit every (key, value) pair in ascending key order. Not garbage-free: each number
+     *  passed to fn that is not a 32-bit integer can cost a 16-byte object. Not
+     *  version-stamped: adding or removing keys inside fn is the caller's responsibility -- the
+     *  walk may then skip or repeat entries, or pass entries already removed. */
+    forEach(fn: (key: number, value: number, tree: BPlusTree) => void): void;
+    /** Empty the tree, keeping capacity. O(1). */
+    clear(): this;
+}

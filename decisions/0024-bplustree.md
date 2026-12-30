@@ -324,3 +324,20 @@ five more frequent functions UD and UE read 32 B on all three Node lines. There 
 - Rising keys on this layout were timed once, against research builds and the shipped `SplayTree` only.
 - More than 16 children per node; a cached last leaf for rising keys; uneven splits of edge nodes; a bulk load.
 - No demand: no user has asked for the class (LEDGER #84).
+
+## Amendment 2026-12-30 (four statements the build corrected)
+
+Found while the class was built and measured. No rule, limit or gate changes.
+
+- D-BP3: "a search for `+Infinity` never stops" holds only for the walk of `rangeIter`. A descent for `+Infinity` runs
+  past its node's row and ends on an undefined child. The leaf walk started from there never ends. The rule stays:
+  `rangeIter` returns an empty walk for `lo === Infinity` before any descent, and the test keeps its time-out.
+- D-BP10, `get`, `successor` and `predecessor`: a fractional argument costs a second 16 B box where the call is not
+  inlined. Measured for all three on Node 22, 24 and 26, 8 fresh processes each: 32 B per call with a fractional
+  answer, 16 B without one. In the ordinary caller the argument costs nothing.
+- D-BP10, `get`, `select`, `successor` and `predecessor`: the text above says that a fractional answer always costs its
+  16 B box. In small callers on Node 22, 24 and 26 it did for `get`, `select` and `successor`; `predecessor` read 16 B
+  in one small caller and 0 B in another. So the docs say that it MAY cost the box, even in a small caller.
+- D-BP10, the note on V8's own rule for functions up to 75 B: "it was not what let a door in" has one exception. On
+  Node 26 `rank` was still inlined with the inlining budget set to 1, and read 0 B; `has` read 16 B there. With
+  `--max-inlined-bytecode-size=0` both read 16 B, so a gate that needs a door NOT inlined must use that flag.

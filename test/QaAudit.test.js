@@ -37,12 +37,12 @@ test('VERSION is exactly 1.6.7 at the 1.6.7 release', () => {
     assert.equal(VERSION, '1.6.7');
 });
 
-// --- frozen export surface: VERSION + the shipped members (20 members) --------
+// --- frozen export surface: VERSION + the shipped members (21 members) --------
 
-test('LogN.js exports exactly VERSION + the twenty members + the QuadHeap preset (+ ETT_MAX_CAPACITY)', () => {
+test('LogN.js exports exactly VERSION + the twenty-one members + the QuadHeap preset (+ ETT_MAX_CAPACITY)', () => {
     const exportedNames = Object.keys(LogNModule).sort();
-    assert.deepEqual(exportedNames, ['BinaryHeap', 'BinomialHeap', 'CartesianTree', 'ETT_MAX_CAPACITY', 'EulerTourTree', 'Fenwick', 'Fenwick2D', 'FibonacciHeap', 'LinkCutTree', 'MergeSortTree', 'MinMaxHeap', 'PairingHeap', 'PersistentSegTree', 'QuadHeap', 'Scapegoat', 'SegmentTree', 'SegmentTree2D', 'SkipList', 'SortedArray', 'SplayTree', 'Treap', 'VERSION', 'WaveletTree'],
-        'LogN.js export surface drifted from the frozen surface: VERSION + the twenty members + the QuadHeap preset (+ ETT_MAX_CAPACITY)');
+    assert.deepEqual(exportedNames, ['BPlusTree', 'BinaryHeap', 'BinomialHeap', 'CartesianTree', 'ETT_MAX_CAPACITY', 'EulerTourTree', 'Fenwick', 'Fenwick2D', 'FibonacciHeap', 'LinkCutTree', 'MergeSortTree', 'MinMaxHeap', 'PairingHeap', 'PersistentSegTree', 'QuadHeap', 'Scapegoat', 'SegmentTree', 'SegmentTree2D', 'SkipList', 'SortedArray', 'SplayTree', 'Treap', 'VERSION', 'WaveletTree'],
+        'LogN.js export surface drifted from the frozen surface: VERSION + the twenty-one members + the QuadHeap preset (+ ETT_MAX_CAPACITY)');
     assert.equal(typeof VERSION, 'string');
     assert.equal(typeof LogNModule.BinaryHeap, 'function');
     assert.equal(typeof LogNModule.Fenwick, 'function');
@@ -50,6 +50,7 @@ test('LogN.js exports exactly VERSION + the twenty members + the QuadHeap preset
     assert.equal(typeof LogNModule.SkipList, 'function');
     assert.equal(typeof LogNModule.Treap, 'function');
     assert.equal(typeof LogNModule.Scapegoat, 'function');
+    assert.equal(typeof LogNModule.BPlusTree, 'function');
     assert.equal(typeof LogNModule.MinMaxHeap, 'function');
     assert.equal(typeof LogNModule.SplayTree, 'function');
     assert.equal(typeof LogNModule.BinomialHeap, 'function');
@@ -325,6 +326,50 @@ test('Scapegoat fails closed with a [lite-logn]-tagged throw on every coercion d
     // there is deliberately NO split / merge on Scapegoat (the asymmetry vs Treap)
     assert.equal(typeof sg.split, 'undefined', 'Scapegoat has no split');
     assert.equal(typeof Scapegoat.merge, 'undefined', 'Scapegoat has no static merge');
+});
+
+// --- BPlusTree: coercion + [lite-logn] fail-closed tag -------------------------
+
+test('BPlusTree fails closed with a [lite-logn]-tagged throw on every coercion door', () => {
+    const { BPlusTree } = LogNModule;
+    // constructor: bad capacity, integer in [1, 2^26 - 1] (ADR 0024 D-BP9)
+    for (const bad of [0, -1, 1.5, NaN, Infinity, '8', null, undefined, Symbol('x'), 2 ** 26, 0x100000000]) {
+        assert.throws(() => new BPlusTree(bad), /\[lite-logn\]/, 'ctor capacity ' + String(bad));
+    }
+    const bp = new BPlusTree(8);
+    // non-finite / non-number key, typeof-first (no Symbol / BigInt coercion)
+    for (const bad of [NaN, Infinity, -Infinity, '5', null, undefined, {}, Symbol('k'), 3n]) {
+        assert.throws(() => bp.get(bad), /\[lite-logn\]/, 'get ' + String(bad));
+        assert.throws(() => bp.has(bad), /\[lite-logn\]/, 'has ' + String(bad));
+        assert.throws(() => bp.set(bad, 1), /\[lite-logn\]/, 'set key ' + String(bad));
+        assert.throws(() => bp.delete(bad), /\[lite-logn\]/, 'delete ' + String(bad));
+        assert.throws(() => bp.rank(bad), /\[lite-logn\]/, 'rank ' + String(bad));
+        assert.throws(() => bp.successor(bad), /\[lite-logn\]/, 'successor ' + String(bad));
+        assert.throws(() => bp.predecessor(bad), /\[lite-logn\]/, 'predecessor ' + String(bad));
+    }
+    // non-finite / non-number value, typeof-first
+    for (const bad of [NaN, Infinity, -Infinity, '5', null, undefined, {}, Symbol('v'), 3n]) {
+        assert.throws(() => bp.set(0, bad), /\[lite-logn\]/, 'set value ' + String(bad));
+    }
+    // select index: non-integer fails closed (a programming error)
+    for (const bad of [1.5, NaN, '0', null, undefined, {}, Symbol('i'), 3n]) {
+        assert.throws(() => bp.select(bad), /\[lite-logn\]/, 'select ' + String(bad));
+    }
+    // rangeIter bounds: NaN + non-number fail closed; lo > hi fails closed
+    for (const bad of [NaN, '0', null, undefined, {}, Symbol('b'), 3n]) {
+        assert.throws(() => bp.rangeIter(bad, 5), /\[lite-logn\]/, 'rangeIter lo ' + String(bad));
+        assert.throws(() => bp.rangeIter(0, bad), /\[lite-logn\]/, 'rangeIter hi ' + String(bad));
+    }
+    assert.throws(() => bp.rangeIter(5, 2), /\[lite-logn\]/); // lo > hi
+    assert.doesNotThrow(() => [...bp.rangeIter(-Infinity, Infinity)]);
+    // full pool fails closed (never a silent drop)
+    const full = new BPlusTree(2);
+    full.set(1, 1); full.set(2, 2);
+    assert.throws(() => full.set(3, 3), /\[lite-logn\]/);
+    // no split / merge (Treap owns them) and no alpha (the one Scapegoat member left out, D-BP1)
+    assert.equal(typeof bp.split, 'undefined', 'BPlusTree has no split');
+    assert.equal(typeof BPlusTree.merge, 'undefined', 'BPlusTree has no static merge');
+    assert.equal(bp.alpha, undefined, 'BPlusTree has no alpha');
 });
 
 // --- MinMaxHeap (v0.7.0): coercion + [lite-logn] fail-closed tag --------------

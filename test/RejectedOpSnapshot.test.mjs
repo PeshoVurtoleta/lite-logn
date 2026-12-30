@@ -95,6 +95,12 @@ const EXEMPT = {
     'FibonacciHeap.decreaseKey#_badOwner:chain': { _alias: 'not0' },
     'FibonacciHeap.decreaseKey#_badDir:chain': { _alias: 'not0' },
     'FibonacciHeap.remove#_badOwner:chain': { _alias: 'not0' },
+    'BPlusTree.set#_badSet': { _sF64: 'any' },
+    'BPlusTree.delete#_badKey': { _sF64: [0] },
+    'BPlusTree.has#_badKey': { _sF64: [0] },
+    'BPlusTree.rank#_badKey': { _sF64: [0] },
+    'BPlusTree.set#_full': { _sF64: 'any', _pNode: 'any', _pIdx: 'any' },
+    'BPlusTree.delete#false:absent': { _sF64: 'any', _pNode: 'any', _pIdx: 'any' },
 };
 
 function allowed(rule, d) {
@@ -120,11 +126,16 @@ const DOOR = new RegExp([
     /\breturn (false|undefined);/.source,
 ].join('|'), 'g');
 
-function scanDoors(source) {
+// Private bodies that hold a public method's doors (ADR 0024 D-BP10: a small door in front of a large body).
+// Only the classes listed here are scanned differently; their listed bodies count for the public method.
+const PRIVATE_DOORS = { BPlusTree: { _put: 'set', _setSlow: 'set', _remove: 'delete', _has: 'has', _rank: 'rank' } };
+
+function scanDoors(source, table = PRIVATE_DOORS) {
     const text = source.replace(/\/\*[\s\S]*?\*\//g, (s) => s.replace(/[^\n]/g, ''))
         .replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/\s.*$/gm, '');
     const classes = new Map();
     const lines = new Map();
+    const privates = new Map(); // class -> private bodies (no builder, no generator) in which a door is found
     for (const [, cls, body] of text.matchAll(/^export class (\w+)[^\n]*\{\n([\s\S]*?)\n\}/gm)) {
         classes.set(cls, 0);
         const rows = body.split('\n');
@@ -136,14 +147,23 @@ function scanDoors(source) {
             if (!/\}\s*$/.test(rows[i])) {
                 while (i + 1 < rows.length && rows[i + 1] !== '    }') chunk += '\n' + rows[++i];
             }
-            if (name === 'constructor' || name[0] === '_' || star) continue;
+            const owner = table[cls]?.[name];
+            const method = owner ?? name;
+            if (name[0] === '_' && !star && !isStatic && !BUILDER.test(name)) {
+                const hit = [...chunk.matchAll(DOOR)].some((m) => !(m[3] !== undefined && MISS_OK.has(owner)));
+                if (hit) {
+                    if (!privates.has(cls)) privates.set(cls, []);
+                    privates.get(cls).push(name);
+                }
+            }
+            if (name === 'constructor' || (name[0] === '_' && owner === undefined) || star) continue;
             if (isStatic && !(cls === 'Treap' && name === 'merge')) continue;
-            const id = cls + '.' + name;
+            const id = cls + '.' + method;
             for (const m of chunk.matchAll(DOOR)) {
                 let door;
                 if (m[1] !== undefined) door = m[1] === '_slot' ? '_badId' : m[1];
                 else if (m[3] !== undefined) {
-                    if (MISS_OK.has(name) || ANSWERS.has(id)) continue;
+                    if (MISS_OK.has(method) || ANSWERS.has(id)) continue;
                     door = m[3];
                 } else door = m[2] ?? '?unreadable throw';
                 const key = id + '#' + door;
@@ -152,7 +172,7 @@ function scanDoors(source) {
             }
         }
     }
-    return { classes, lines };
+    return { classes, lines, privates };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -244,7 +264,7 @@ function runCase(c, { plant, after } = {}) {
             oracleError = e;
         }
     }
-    return { violations, oracleError, fields: diffs.map((d) => d.field), label };
+    return { violations, oracleError, fields: diffs.map((d) => d.field), fired, label };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -807,6 +827,88 @@ for (const name of ['subtreeAggregate', 'subtreeSize']) {
 }
 add('EulerTourTree.hasEdge#_badId', ett('sum'), badPairs);
 
+// ---- BPlusTree (A-T9) ---------------------------------------------------------------------------------
+// A block of its own: the shared map cases hold 8 keys, one leaf. Keys 0..299 rising give 3 levels
+// (leaves and two node levels); capacity 300 is full, capacity 400 is not.
+const bpt = (cap) => () => {
+    const m = new L.BPlusTree(cap);
+    for (let k = 0; k < 300; k++) m.set(k, k * 1.5);
+    return { m };
+};
+const BPT_ABSENT = [-1, 0.5, 16.5, 150.5, 298.5, 300, 1e9, -1e9];
+const BPT_BAD_PAIRS = [
+    ...BAD_NUM.map((k) => [k, 1]),
+    ...BAD_NUM.map((v) => [100, v]),
+    ...BAD_NUM.map((v) => [500.5, v]),
+    ...BAD_NUM.map((k) => [k, NaN]),
+];
+for (const cap of [300, 400]) {
+    const st = bpt(cap);
+    add('BPlusTree.set#_badSet', st, BPT_BAD_PAIRS);
+    add('BPlusTree.delete#false:absent', st, one(BPT_ABSENT));
+    for (const name of ['get', 'has', 'delete', 'rank', 'successor', 'predecessor']) {
+        add('BPlusTree.' + name + '#_badKey', st, one(BAD_NUM));
+    }
+    add('BPlusTree.select#_badRank', st, one([1.5, NaN, '1', undefined, Infinity]));
+    add('BPlusTree.rangeIter#_badBound', st, [[NaN, 1], ['0', 1], [0, NaN], [0, null]]);
+    add('BPlusTree.rangeIter#_badRange', st, [[5, 1]]);
+}
+add('BPlusTree.set#_full', bpt(300), BPT_ABSENT.map((k) => [k, 1]));
+
+test('BPlusTree A-T9: the fixture has 3 levels, 300 keys, and is full only at capacity 300', () => {
+    for (const cap of [300, 400]) {
+        const { m } = bpt(cap)();
+        assert.equal(m.size, 300);
+        assert.equal(m._height, 2);
+        assert.equal(m.capacity, cap);
+    }
+});
+
+test('BPlusTree A-T9: exactly 12 case keys', () => {
+    const keys = [...new Set(CASES.filter((c) => c.cls === 'BPlusTree').map((c) => c.key))];
+    assert.equal(keys.length, 12, keys.join(' '));
+});
+
+test('BPlusTree A-T9: set#_badSet reports the key when the key is bad in any way, else the value', () => {
+    let keyFirst = 0, valueOnly = 0;
+    for (const c of CASES) {
+        if (c.key !== 'BPlusTree.set#_badSet') continue;
+        const [k] = c.args;
+        const keyBad = typeof k !== 'number' || !Number.isFinite(k);
+        const r = runCase(c);
+        assert.deepEqual(r.fired, ['_badSet', keyBad ? '_badKey' : '_badValue'], r.label);
+        if (keyBad) keyFirst++; else valueOnly++;
+    }
+    assert.ok(keyFirst >= 10 && valueOnly >= 10, 'coverage floor: ' + keyFirst + ' / ' + valueOnly);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// private bodies: the table must equal what the scan finds
+const sorted = (a) => [...a].sort();
+function tableMatches(table) {
+    const found = scanDoors(SOURCE, table).privates.get('BPlusTree') ?? [];
+    try {
+        assert.deepEqual(sorted(found), sorted(Object.keys(table.BPlusTree)));
+    } catch {
+        return false;
+    }
+    return true;
+}
+
+test('private doors: the table equals the private non-builder, non-generator bodies of BPlusTree with a door', () => {
+    const found = scanned.privates.get('BPlusTree') ?? [];
+    assert.deepEqual(sorted(found), sorted(Object.keys(PRIVATE_DOORS.BPlusTree)));
+});
+
+test('control: a private-door table with any one entry removed is red', () => {
+    assert.equal(tableMatches(PRIVATE_DOORS), true, 'the full table matches');
+    for (const name of Object.keys(PRIVATE_DOORS.BPlusTree)) {
+        const rest = { ...PRIVATE_DOORS.BPlusTree };
+        delete rest[name];
+        assert.equal(tableMatches({ BPlusTree: rest }), false, name);
+    }
+});
+
 // ---------------------------------------------------------------------------------------------------------
 // rows
 const UNREACHABLE = { 'EulerTourTree.link#_badLink': 1, 'SplayTree.set#_full': 1 };
@@ -849,8 +951,8 @@ for (const [key, cases] of byKey) {
     });
 }
 
-test('exempt table: exactly 18 keys, and each key\'s field union equals its list (no stale entry)', () => {
-    assert.equal(Object.keys(EXEMPT).length, 18);
+test('exempt table: exactly 24 keys, and each key\'s field union equals its list (no stale entry)', () => {
+    assert.equal(Object.keys(EXEMPT).length, 24);
     const report = {};
     const want = {};
     for (const [key, rules] of Object.entries(EXEMPT)) {
@@ -900,6 +1002,10 @@ const PLANTS = [
 for (const [name, key, plant, expect] of PLANTS) {
     test('control: ' + name, () => control(key, plant, expect));
 }
+
+test('control: a _nCnt write planted in BPlusTree._full is caught', () => {
+    control('BPlusTree.set#_full', (m) => { m._nCnt[0]++; }, 'diff');
+});
 
 test('control: SplayTree oracle alone catches a lost left subtree', () => {
     // arg 99 splays the maximum to the root, which therefore has a left child

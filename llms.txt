@@ -1062,9 +1062,9 @@ ships.
   the only zero-box siblings are `Fenwick.setFrom`, `Fenwick.searchFrom`, `SegmentTree.setFrom` and
   `WaveletTree.quantileInto`.
 - `forEach(fn)`: each number passed to `fn` that is not a 32-bit integer can cost a 16-byte object: up to 16 B per
-  entry, 32 B in SkipList / Treap / Scapegoat / SortedArray, 48 B in SplayTree. These figures hold once V8 has
-  optimized the code; the first walks cost more. A number costs nothing only where V8 inlines `fn`, which is not
-  guaranteed even with one callback and usually fails with several. Fenwick, SegmentTree, Fenwick2D and
+  entry, 32 B in SkipList / Treap / Scapegoat / SortedArray / BPlusTree, 48 B in SplayTree. These figures hold once
+  V8 has optimized the code; the first walks cost more. A number costs nothing only where V8 inlines `fn`, which is
+  not guaranteed even with one callback and usually fails with several. Fenwick, SegmentTree, Fenwick2D and
   SegmentTree2D can be read with `at` in a loop of your own instead; that too is free only where V8 inlines `at`.
 - `npm run bench:disclose` (repo-only, not in verify, not shipped) prints a REPORTED random-access
   curve, 2^14 -> 1e7, for 8 op-rows beyond their gated witness windows; see README "Beyond the gated window".

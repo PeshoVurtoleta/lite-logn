@@ -1,8 +1,8 @@
 /**
  * @zakkster/lite-logn -- rangeIter version-stamp invalidation (RESEARCH 22.10), node:test.
  *
- * GATES: a `rangeIter` generator on SkipList / Treap / Scapegoat / SplayTree / SortedArray checks the
- * structure's version on EVERY resume, before it tests the end of the window. For Treap and Scapegoat the
+ * GATES: a `rangeIter` generator on SkipList / Treap / Scapegoat / SplayTree / SortedArray / BPlusTree
+ * checks the structure's version on EVERY resume, before it tests the end of the window. For Treap and Scapegoat the
  * A1S tests also gate "no successor() call after a change" (spy); SkipList is covered by the cells only
  * (there is no method to spy on). So
  * a mutation made mid-iteration (clear / delete of the rest / insert, A1 rows a) or right after the LAST
@@ -11,6 +11,8 @@
  * break / return() / done-stays-done (A4), no false positive (A5), window parity against a sorted JS
  * array (A6), the frozen build's exact silent cells = the teeth (A7), and generator retention (A8, child
  * process test/tools/RangeIterRetentionChild.mjs with lite-leak). A9 (0 B/op) is `npm run torture`.
+ * BPlusTree is in the LIVE loops only (the frozen build has no such class); its 0..9 fixture is one leaf,
+ * so E18 (ADR 0024, keys 1..18, leaves [1] [2..17] [18]) covers writes after a walk has crossed a link.
  *
  * Tier: DETERMINISTIC. Every expected value comes from a sorted JS array or a constant of the spec
  * (.handoff/PLAN-rif.md A1-A8), never from a class method. Seeded mulberry32, independent streams for
@@ -23,7 +25,9 @@
  * REVERT EXPECTATION (A7): with LogN.js reverted to that build, EXACTLY 16 tests fail -- the 14 live
  * "A1 ..." / "A2 ..." cells named in SILENT below (SkipList a2 b1 b2 b3; Treap a1 a2 b1 b2 b3; Scapegoat
  * a1 a2 b1 b2 b3) plus "A1S Treap no successor call after a change" and "A1S Scapegoat no successor call
- * after a change" (the frozen build calls successor() on resume before its check); every other test passes.
+ * after a change" (the frozen build calls successor() on resume before its check); every other test of the
+ * five classes passes. The reverted file also has no BPlusTree, so on top of those 16 every "live
+ * BPlusTree" / BPlusTree test, the A6 live total and A8 (the child imports BPlusTree) fail.
  */
 
 import test from 'node:test';
@@ -83,7 +87,9 @@ const FROZEN = await loadFrozen();
 const FSKIP = FROZEN.skip || false;
 
 // --- helpers ----------------------------------------------------------------------------------
-const CLASSES = ['SkipList', 'Treap', 'Scapegoat', 'SplayTree', 'SortedArray'];
+// the frozen build has the first five only; BPlusTree runs in the live loops
+const FROZEN_CLASSES = ['SkipList', 'Treap', 'Scapegoat', 'SplayTree', 'SortedArray'];
+const CLASSES = [...FROZEN_CLASSES, 'BPlusTree'];
 const msgOf = (cls) => '[lite-logn] ' + cls + ' mutated during iteration';
 const DONE = { value: undefined, done: true };
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -178,7 +184,7 @@ const SILENT = {
     SortedArray: [],
 };
 
-// --- A1 / A2 (live, never skipped): 30 cells; 14 of them fail on the frozen build ---------------
+// --- A1 / A2 (live, never skipped): 36 cells; 14 of them fail on the frozen build ---------------
 for (const cls of CLASSES) {
     for (const cell of CELLS) {
         test(cell.grp + ' ' + cls + ' ' + cell.id + ' ' + cell.label, () => {
@@ -198,6 +204,7 @@ const A3 = [
 function defineBoth(name, fn) {
     for (const cls of CLASSES) {
         test('live ' + cls + ' ' + name, () => fn(LIVE, cls));
+        if (!FROZEN_CLASSES.includes(cls)) continue;
         test('frozen ' + cls + ' ' + name, { skip: FSKIP }, () => fn(FROZEN.mod, cls));
     }
 }
@@ -210,7 +217,9 @@ for (const c of A3) {
             assert.deepStrictEqual([...it], c.want, 'unstarted iterator sees the mutated structure, no throw');
         };
         test('A3 live ' + cls + ' c ' + c.label + ' before first next', () => f(LIVE));
-        test('A3 frozen ' + cls + ' c ' + c.label + ' before first next', { skip: FSKIP }, () => f(FROZEN.mod));
+        if (FROZEN_CLASSES.includes(cls)) {
+            test('A3 frozen ' + cls + ' c ' + c.label + ' before first next', { skip: FSKIP }, () => f(FROZEN.mod));
+        }
     }
 }
 
@@ -276,7 +285,10 @@ for (const cls of CLASSES.filter((c) => c !== 'SplayTree')) { // SplayTree.get s
         assert.deepStrictEqual(got, ALL, 'get / size mid-iteration are reads, no throw');
     };
     test('A5 live ' + cls + ' e get and size mid-iteration are not mutations', () => f(LIVE));
-    test('A5 frozen ' + cls + ' e get and size mid-iteration are not mutations', { skip: FSKIP }, () => f(FROZEN.mod));
+    if (FROZEN_CLASSES.includes(cls)) {
+        const name = 'A5 frozen ' + cls + ' e get and size mid-iteration are not mutations';
+        test(name, { skip: FSKIP }, () => f(FROZEN.mod));
+    }
 }
 
 // --- A6 (both builds): window parity against a sorted JS array ----------------------------------------
@@ -348,12 +360,15 @@ for (const cls of CLASSES) {
         LIVE_WINDOWS[cls] = r.windows;
         check(r);
     });
-    test('A6 frozen ' + cls + ' f 600 windows match the sorted reference', { skip: FSKIP }, () => check(parity(FROZEN.mod, cls)));
+    if (FROZEN_CLASSES.includes(cls)) {
+        test('A6 frozen ' + cls + ' f 600 windows match the sorted reference', { skip: FSKIP },
+            () => check(parity(FROZEN.mod, cls)));
+    }
 }
-test('A6 live total is exactly 3000 windows over the five classes', () => {
+test('A6 live total is exactly 3600 windows over the six classes', () => {
     let t = 0;
     for (const cls of CLASSES) { assert.equal(LIVE_WINDOWS[cls], 600, cls); t += LIVE_WINDOWS[cls]; }
-    assert.equal(t, 3000);
+    assert.equal(t, 3600);
 });
 test('A6 control: the reference minus its last element is reported as a mismatch', () => {
     const ref = [1, 2, 3, 4];
@@ -366,7 +381,7 @@ test('A6 control: the reference minus its last element is reported as a mismatch
 const classify = (r) => (r.threw === null ? 'silent' : 'threw');
 const alwaysThrew = () => 'threw'; // must-fail control detector
 let silentTotal = 0;
-for (const cls of CLASSES) {
+for (const cls of FROZEN_CLASSES) {
     for (const cell of CELLS) {
         const silent = SILENT[cls].includes(cell.id);
         if (silent) silentTotal++;
@@ -385,13 +400,15 @@ for (const cls of CLASSES) {
 }
 test('A7 exactly 14 frozen cells are silent', { skip: FSKIP }, () => {
     let n = 0;
-    for (const cls of CLASSES) for (const cell of CELLS) if (classify(runCell(FROZEN.mod, cls, cell)) === 'silent') n++;
+    for (const cls of FROZEN_CLASSES) {
+        for (const cell of CELLS) if (classify(runCell(FROZEN.mod, cls, cell)) === 'silent') n++;
+    }
     assert.equal(n, 14);
     assert.equal(silentTotal, 14);
 });
 test('A7 control: the 14 silent-cell assertions fail against a detector that always reports "threw"', { skip: FSKIP }, () => {
     let failed = 0;
-    for (const cls of CLASSES) {
+    for (const cls of FROZEN_CLASSES) {
         for (const cell of CELLS) {
             if (!SILENT[cls].includes(cell.id)) continue;
             const r = runCell(FROZEN.mod, cls, cell);
@@ -405,8 +422,52 @@ test('frozen pin: sha256 of git show ' + FROZEN_REF.slice(0, 7) + ':LogN.js', { 
     assert.equal(sha(gitShow().buf), FROZEN_SHA256);
 });
 
+// --- E18 (live, BPlusTree only): a walk that crosses leaf links ---------------------------------------
+// 2..18 rising then 1 at capacity 64 gives leaves [1] [2..17] [18] (ADR 0024 D-BP5 / D-BP7).
+const E18 = Array.from({ length: 18 }, (_, i) => i + 1);
+function makeE18() {
+    const m = new LIVE.BPlusTree(64);
+    for (let k = 2; k <= 18; k++) m.set(k, 2 * k);
+    m.set(1, 2);
+    return m;
+}
+test('E18 BPlusTree the fixture is three leaves and an unwritten walk yields 1..18', () => {
+    const m = makeE18();
+    const lens = [];
+    for (let leaf = m._firstLeaf; leaf !== -1; leaf = m._lNext[leaf]) {
+        assert.ok(lens.length < 18, 'leaf chain loops');
+        lens.push(m._lLen[leaf]);
+    }
+    assert.deepStrictEqual(lens, [1, 16, 1]);
+    assert.deepStrictEqual([...m.rangeIter(-Infinity, Infinity)], E18);
+});
+test('E18 BPlusTree a write before the first next() is seen, without a throw', () => {
+    const m = makeE18();
+    const it = m.rangeIter(-Infinity, Infinity);
+    m.delete(1);
+    assert.deepStrictEqual([...it], E18.slice(1));
+});
+const E18_WRITES = [
+    { label: 'set(2, 0)', act: (m) => m.set(2, 0) },
+    { label: 'delete(1)', act: (m) => m.delete(1) },
+    { label: 'clear()', act: (m) => m.clear() },
+];
+// after key 1 and key 17 the next key is in the next leaf; 18 is the last key
+for (const at of [1, 17, 18]) {
+    for (const w of E18_WRITES) {
+        test('E18 BPlusTree ' + w.label + ' after key ' + at + ' makes the next next() throw, then done', () => {
+            const m = makeE18();
+            const it = m.rangeIter(-Infinity, Infinity);
+            for (let i = 0; i < at; i++) assert.deepStrictEqual(it.next(), { value: E18[i], done: false });
+            w.act(m);
+            assert.throws(() => it.next(), { name: 'Error', message: msgOf('BPlusTree') });
+            assert.deepStrictEqual(it.next(), DONE);
+        });
+    }
+}
+
 // --- A8 (live): generator retention, in a child process with lite-leak ----------------------------------
-test('A8 retention: 5 classes x 3 cycles x 512 generators all finalize (tracker.size() === 0), control reads 512', () => {
+test('A8 retention: 6 classes x 3 cycles x 512 generators all finalize (size 0), control reads 512', () => {
     const r = spawnSync(process.execPath, ['--expose-gc', CHILD], {
         cwd: ROOT, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL',
         stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 20,
@@ -415,8 +476,8 @@ test('A8 retention: 5 classes x 3 cycles x 512 generators all finalize (tracker.
     assert.equal(r.status, 0, diag);
     const lines = r.stdout.trim().split('\n');
     const o = JSON.parse(lines[lines.length - 1]);
-    assert.equal(o.readings.length, 15, diag);
-    assert.deepStrictEqual(o.readings, new Array(15).fill(0), 'tracker.size() after every cycle');
-    assert.deepStrictEqual(o.thrown, new Array(15).fill(256), 'the 256 invalidated generators per cycle did throw');
+    assert.equal(o.readings.length, 18, diag);
+    assert.deepStrictEqual(o.readings, new Array(18).fill(0), 'tracker.size() after every cycle');
+    assert.deepStrictEqual(o.thrown, new Array(18).fill(256), 'the 256 invalidated generators per cycle did throw');
     assert.equal(o.control, 512, 'control: referenced generators stay tracked');
 });

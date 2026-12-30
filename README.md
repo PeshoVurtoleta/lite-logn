@@ -1309,6 +1309,7 @@ heaps and the ordered maps have no such replacement today.
 | `SortedArray` constructor / `build` / `clear` | O(capacity) two typed arrays, once (cold); `clear` is an O(1) size reset |
 | `SortedArray` forEach | up to 32 B per entry (the `forEach` note above); a contiguous scan |
 | `SortedArray` rangeIter | one iterator + `{value, done}` per step (the documented per-protocol allocator; transient, not retained) |
+| `BPlusTree` forEach | up to 32 B per entry (the `forEach` note above); a walk along the leaf links |
 | `SegmentTree2D` query / update / at | 0 B/op (one flat `Float64Array` of `4*rows*cols` cells; the outer row-dim / inner col-dim walks and the per-kind stores use only local scalar temporaries) |
 | `SegmentTree2D` constructor / `build` / `clear` | O(rows*cols) one typed array, once (cold) |
 | `SegmentTree2D` forEach | up to 16 B per entry (the `forEach` note above) |
