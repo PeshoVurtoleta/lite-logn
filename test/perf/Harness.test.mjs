@@ -12,7 +12,8 @@
  *   (a) a lane that boxes once per op, normal shard, no BOUNDARY entry     -> RED
  *   (b) a lane that boxes every other op (and every third op)              -> RED (ZERO = 2)
  *   (c) a BOUNDARY lane reading k+1 boxes -> RED; exactly k boxes -> GREEN (k = 1, 2)
- *   (d) a stale BOUNDARY entry (k >= 1, reads 0) fails the stale check
+ *   (d) a stale BOUNDARY entry (k >= 1, reads 0) fails the stale check; one that MAY_READ_ZERO names
+ *       does not, and its budget still fails at k+1 boxes
  *   (e) a shard missing CALIB / CALIBEND, emitting 0 lanes or the wrong count -> Lanes fails
  *   (f) an ni- shard without --max-inlined-bytecode-size=0 fails its flag assert
  *   (g) a shard without the pinned semi-space, with concurrent recompilation or with
@@ -121,13 +122,14 @@ function lanes(mode, extraEnv) {
 
 // ---- spawn everything in parallel -------------------------------------------
 const [
-    sMain, sStale, sDrift, sDefer, sTwin, sRing, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNoNasp,
+    sMain, sStale, sMayZero, sDrift, sDefer, sTwin, sRing, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNoNasp,
     sNaspOverride, sNiOverride,
     lOk, lNoCalib, lNoEnd, lZero, lShort, lLong, lExit1, lLeak,
     tUnderscore, tMarkerGuard, tSemiOnly, tSemiMarker, tAllMarker, tLateOn,
 ] = await Promise.all([
     shard('inj', PIN),
     shard('inj-stale', PIN),
+    shard('inj-mayzero', PIN),
     shard('inj-drift', PIN),
     shard('inj-defer', PIN),
     shard('inj-twin', PIN),
@@ -249,6 +251,20 @@ test('(d) a k>=1 BOUNDARY lane that reads 0 fails the stale check', () => {
     assert.ok(l.scav <= 2, 'stale lane read ' + l.scav);
     assert.equal(tapOf(sStale, 'no stale BOUNDARY'), false, 'stale check did not fire');
     assert.notEqual(sStale.code, 0);
+});
+
+test('(d) a MAY_READ_ZERO lane: 0 or 1 box GREEN and never stale, 2 boxes RED', () => {
+    const l = expectLane(sMayZero, 'Inj.mayZero0', 'PASS', 1);
+    assert.ok(l.scav <= 2, 'the 0-box lane read ' + l.scav);
+    const one = expectLane(sMayZero, 'Inj.mayZero1', 'PASS', 1);
+    assert.ok(one.scav > 2, 'the 1-box lane read ' + one.scav);
+    expectLane(sMayZero, 'Inj.mayZero2', 'FAIL', 1);
+    assert.equal(tapOf(sMayZero, 'no stale BOUNDARY'), true, sMayZero.out);
+    assert.notEqual(sMayZero.code, 0);
+});
+test('MAY_READ_ZERO names exactly one lane, and it is in BOUNDARY', () => {
+    assert.deepEqual([...KINDS.MAY_READ_ZERO], ['LCT.pathAggregate(u,v)']);
+    for (const id of KINDS.MAY_READ_ZERO) assert.ok(BOUNDARY.has(id), id + ' is not in BOUNDARY');
 });
 
 // ---- (i)(j)(k) DEFERRED semantics (ROADMAP 8.4) -----------------------------
@@ -479,21 +495,64 @@ test('BOUNDARY: every entry names a registered lane', () => {
     const ids = new Set(LANES.map((l) => l.id));
     for (const id of BOUNDARY) assert.ok(ids.has(id), 'BOUNDARY entry ' + id + ' has no lane');
 });
-test('shard registry: kinds = 771 cells, noinline = 644 cells, every shard > 0', () => {
+test('shard registry: kinds = 832 cells, noinline = 705 cells, every shard > 0', () => {
     // 1.4.0 added 5 new-API lanes (setFrom x2, search, quantileInto, rebuildFrom): +36 kinds cells    // (5 kinds x each group shard + 1 p30 each) and +25 noinline cells, over the 1.3.0 639 / 534 (setFrom x2, search, searchFrom, quantileInto, rebuildFrom).
     // 1.5.0 added the EulerTourTree group (9 lanes): +45 kinds cells (ett shard) + 9 p30 cells = +54 kinds,
     // and +45 noinline cells (ni-ett shard), over 1.4.x's 675 / 564.
     // 1.6.0 added the 7 QuadHeap lanes to the binheap group: +35 kinds cells (binheap shard) + 7 p30 cells = +42 kinds,
     // and +35 noinline cells (ni-binheap shard), over 1.5.x's 729 / 609.
-    let a = 0, b = 0;
-    for (const s of SHARDS_KINDS) { const n = expectedCells(s); assert.ok(n > 0, s); a += n; }
-    for (const s of SHARDS_NOINLINE) { const n = expectedCells(s); assert.ok(n > 0, s); b += n; }
-    assert.equal(a, 771);
-    assert.equal(b, 644);
+    // The gcd-* groups (16 lanes on the gcd fold) added +61 kinds cells and +61 noinline cells over 1.6.x's 771 / 644;
+    // they have no p30 cells, and every shard outside them still sums to 771 / 644.
+    const isGcd = (s) => s.indexOf('gcd-') === 0 || s.indexOf('ni-gcd-') === 0;
+    let a = 0, b = 0, aGcd = 0, bGcd = 0;
+    for (const s of SHARDS_KINDS) {
+        const n = expectedCells(s);
+        assert.ok(n > 0, s);
+        a += n;
+        if (isGcd(s)) aGcd += n;
+    }
+    for (const s of SHARDS_NOINLINE) {
+        const n = expectedCells(s);
+        assert.ok(n > 0, s);
+        b += n;
+        if (isGcd(s)) bGcd += n;
+    }
+    assert.equal(a, 832);
+    assert.equal(b, 705);
+    assert.equal(a - aGcd, 771, 'kinds cells outside the gcd-* shards');
+    assert.equal(b - bGcd, 644, 'noinline cells outside the ni-gcd-* shards');
     for (const s of SHARDS_NOINLINE) assert.ok(SHARDS[s].flags.indexOf(NOINL) !== -1, s);
     for (const s of SHARDS_KINDS.concat(SHARDS_NOINLINE)) {
         for (const f of PIN) assert.ok(SHARDS[s].flags.indexOf(f) !== -1, s + ' ' + f);
     }
+});
+test('gcd-* shards: 9 / 8 / 8 / 20 / 16 cells each way, and only fold-gcd lanes carry the kind gcf', () => {
+    const want = { 'gcd-seg': 9, 'gcd-seg2d': 8, 'gcd-pst': 8, 'gcd-lct': 20, 'gcd-ett': 16 };
+    const ids = SHARDS_KINDS.filter((s) => s.indexOf('gcd-') === 0);
+    assert.deepEqual(ids, Object.keys(want), 'the gcd shards of the kinds run');
+    assert.deepEqual(SHARDS_NOINLINE.filter((s) => s.indexOf('ni-gcd-') === 0), ids.map((s) => 'ni-' + s),
+        'the gcd shards of the noinline run');
+    for (const s of ids) {
+        assert.equal(expectedCells(s), want[s], s);
+        assert.equal(expectedCells('ni-' + s), want[s], 'ni-' + s);
+    }
+    let gcf = 0;
+    for (const l of LANES) {
+        const has = KINDS.kindsFor(l).indexOf('gcf') !== -1;
+        assert.equal(has, l.group.indexOf('gcd-') === 0,
+            l.id + (has ? ' carries gcf outside the gcd-* groups' : ' is in a gcd-* group without gcf'));
+        if (has) { gcf++; assert.equal(l.fold, 'gcd', l.id + ' carries gcf but does not fold gcd'); }
+    }
+    assert.equal(gcf, 16, 'lanes that carry gcf');
+    // the kind does what it is for: every value, and the gcd of all of them, is >= 2^31 (never a Smi)
+    const v = KINDS.makeInputs('gcf');
+    let g = 0;
+    for (let i = 0; i < v.length; i++) {
+        assert.ok(Number.isSafeInteger(v[i]) && v[i] >= 2 ** 31, 'gcf[' + i + '] = ' + v[i]);
+        let x = v[i];
+        while (x !== 0) { const r = g % x; g = x; x = r; }
+    }
+    assert.ok(g >= 2 ** 31, 'gcd of all gcf inputs = ' + g);
 });
 
 // ---- static: the twin rule (v1.6.0) -------------------------------------------------

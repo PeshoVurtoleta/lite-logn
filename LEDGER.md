@@ -9,8 +9,8 @@ Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 and #84 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
 #71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
-#82 (end of C) and #83 (end of B) were added after the first pass. A new entry takes the next free number
-(#85 on) and is placed at the end of its section;
+#82 (end of C), #83 (end of B) and #85 (end of B) were added after the first pass. A new entry takes the next
+free number (#86 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 24 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -695,6 +695,43 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     untagged TypeError.
     *Source: maintainer ruling 2026-12-27; decisions/0023; .handoff/PLAN-bhqlen.md;
     .handoff/evidence/bhqlen/ (b2/, b2-fix/, b3-run2.log, census-diff.txt); test/BuildLength.test.mjs.*
+
+85. **The `gcd` fold boxed inside one operation.**
+    `segGcd(a, b)` took two doubles and returned one. Where V8 did not inline it, it allocated 16-byte
+    number objects at each tree level, in `SegmentTree` (`update` / `setFrom`), `SegmentTree2D`,
+    `PersistentSegTree`, `LinkCutTree` and `EulerTourTree`, for values too large for a small integer.
+    Results were correct; only the allocation broke the S7k budget.
+    Why no gate saw it: the one `gcd` lane, `SegmentTree.query/gcd`, runs a query that calls no helper, on
+    values whose range gcd is a small integer (law 1).
+    Fix: `segGcdAt` and `segGcdPull` read and write typed arrays and return nothing; the two `gcd` queries of
+    `SegmentTree2D` and `PersistentSegTree` run Euclid in their own loop. `segGcd` stays for the cold paths.
+    Lesson: a helper's bytes are charged to every caller that inlines `_pull`, for every fold, once a `gcd`
+    forest ran in the process. V8 admits a callee while used + int(1.2 x size) <= 920. The old `segGcd`
+    (28 bytes) was free as a small function (<= 30). The first helper form (138 bytes for each `_pull`) cost
+    inlined `sum` / `min` / `max` calls in `LinkCutTree` and `EulerTourTree`; the second (76 bytes) still
+    cost them in `LinkCutTree` (`pathAggregate`, `link`, `_rootSlot`).
+    The final form loses none: LinkCutTree `_pull` 210 -> 202 bytes plus a 57-byte helper = 259
+    (EulerTourTree `_pull` 281 -> 280). The mixed driver after a `gcd` warm-up showed the first loss but not the
+    second. The second showed after the warm-up of the `lct-n2` lane (4000 two-argument `pathAggregate` calls for
+    each fold on 256 vertices), then one op per loop; a small warm-up with the measured op itself showed none.
+    Rulings (maintainer, verbatim): Q-GCD-1 "Fix the source"; Q-GCD-2 "a" (one more planner pass that also
+    shrinks the forest `_pull`); Q-GCD-3 "Remove it (Recommended)" (the `BOUNDARY` entry of
+    `LCT.pathAggregate(u,v)`), replaced by Q-GCD-5 "Allow 0 or 1 box (Recommended)" once the shards had run on
+    Node 22 and 24. Reviews: r1 REJECTED (the lost inlinees), r2 REJECTED (two comment
+    sentences), r3 APPROVED after one more round (Q-GCD-4 "One more round (Recommended)").
+    Gates (DETERMINISTIC): `test/GcdFold.test.mjs`, 19 tests; 16 new `gcd` lanes in `test/perf/Kinds.mjs`.
+    In the noinline run 14 of them are red on c6cf7cf / 07dac21f with kind `gcf` (42 red cells in all) and
+    2 are controls. On 140e2ab9: kinds 832 of 832 cells, noinline 705 of 705.
+    Limits (law 8): 259 has no margin to the limit we set (S <= 259), and one Node version (26.8.2) was
+    traced. `LCT.pathAggregate(u,v)` reads 0 in its shard on 26.8.2, exactly on V8's inlining budget (920 of
+    920) and in shard order only: alone in a process it reads 12 to 13, on the old build too. On 22.23.4,
+    24.15.0 and 24.22.1 it reads 12 in its shard. So no fixed entry is green on every line: the lane keeps its
+    one-box budget and `MAY_READ_ZERO` in `Kinds.mjs` excuses it from the stale check. The price: a new box
+    in that lane shows on 26.8.2 only in the noinline run. The static check of `GcdFold` matches the name
+    `segGcd(` only: a new double-returning helper with another name passes it; the noinline lanes catch it.
+    Speed was not measured.
+    *Source: .handoff/PLAN-gcd-inline.md; .handoff/evidence/gcd-inline/ (lanes/final-r4/,
+    lanes/frozen-07dac21f/, logs/d2-bytes.log, logs/node24.log, logs/r4/, review-r2/out/); test/GcdFold.test.mjs.*
 
 ---
 

@@ -12,7 +12,8 @@
  */
 
 export default function inject(ctx) {
-    const { LANES, BOUNDARY, SIG, SHARDS, MEASURE_FLAGS, NOINLINE_FLAGS, CHUNK, INMASK, SINKMASK, DEFERRED } = ctx;
+    const { LANES, BOUNDARY, MAY_READ_ZERO, SIG, SHARDS, MEASURE_FLAGS, NOINLINE_FLAGS, CHUNK, INMASK, SINKMASK,
+        DEFERRED } = ctx;
     const boxState = () => ({ box: [{}, {}, {}] });
 
     // n boxes per op (n = 0..3), every op.
@@ -50,6 +51,20 @@ export default function inject(ctx) {
     SIG['Inj.staleK1'] = [1, 'none'];
     BOUNDARY.add('Inj.staleK1');
     SHARDS['inj-stale'] = { groups: ['inj-stale'], flags: MEASURE_FLAGS.slice() };
+
+    // ---- shard inj-mayzero: k1 BOUNDARY lanes named in MAY_READ_ZERO (d) ----
+    //   0 box -> GREEN and not stale; 1 box -> GREEN; 2 boxes -> RED
+    LANES.push(
+        lane('Inj.mayZero0', 'inj-mayzero', box0),
+        lane('Inj.mayZero1', 'inj-mayzero', box1),
+        lane('Inj.mayZero2', 'inj-mayzero', box2),
+    );
+    for (const id of ['Inj.mayZero0', 'Inj.mayZero1', 'Inj.mayZero2']) {
+        SIG[id] = [1, 'none'];
+        BOUNDARY.add(id);
+        if (MAY_READ_ZERO) MAY_READ_ZERO.add(id);
+    }
+    SHARDS['inj-mayzero'] = { groups: ['inj-mayzero'], flags: MEASURE_FLAGS.slice() };
 
     // ---- shard inj-tiny: one clean lane, for the flag audits (g) ----
     LANES.push(lane('Inj.tinyClean', 'inj-tiny', box0));

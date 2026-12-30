@@ -1030,9 +1030,11 @@ const SEGTREE_MAX = 0x3FFFFFFF; // 2^30 - 1  (so 2n stays a positive int32)
  * inputs are already validated nonnegative finite integers (the `gcd` kind
  * constrains its domain -- see SegmentTree's value door), and the identity 0
  * makes this associative + commutative: `gcd(0, x) === x`, `gcd(x, 0) === x`.
- * A plain module function (monomorphic, allocation-free) -- it is the arithmetic
- * of the fold, NOT the fold dispatch (which is the ctor-cached `_k` inline
- * switch). `%` is exact for integers within the 2^53 safe range.
+ * COLD callers only (the `build` paths): it takes and returns doubles, so it is
+ * allocation-free only where V8 inlines it. A hot fold uses segGcdAt / segGcdPull,
+ * or Euclid written in its own loop. It is the arithmetic of the fold, NOT the fold
+ * dispatch (which is the ctor-cached `_k` inline switch). `%` is exact for integers
+ * within the 2^53 safe range.
  * @param {number} a nonnegative finite integer
  * @param {number} b nonnegative finite integer
  * @returns {number} gcd(a, b), with gcd(0, 0) === 0
@@ -1040,6 +1042,39 @@ const SEGTREE_MAX = 0x3FFFFFFF; // 2^30 - 1  (so 2n stays a positive int32)
 function segGcd(a, b) {
     while (b !== 0) { const r = a % b; a = b; b = r; }
     return a;
+}
+
+/**
+ * `D[d] = gcd(D[x], Y[y])`: the hot-path STORE form of segGcd. Arrays and indices go
+ * in and nothing comes back, so no double crosses the call, inlined or not. `D[x]` is
+ * the FIRST operand, and that is part of the result: gcd(0, -0) is 0, gcd(-0, 0) is -0.
+ * @param {Float64Array} D  column written, and the first operand's column
+ * @param {number} d        index written
+ * @param {number} x        index of the first operand in D
+ * @param {Float64Array} Y  the second operand's column
+ * @param {number} y        index of the second operand in Y
+ */
+function segGcdAt(D, d, x, Y, y) {
+    let a = D[x], b = Y[y];
+    while (b !== 0) { const r = a % b; a = b; b = r; }
+    D[d] = a;
+}
+
+/**
+ * `A[x] = gcd(gcd(A[l], V[x]), A[r])`: the gcd arm of a forest `_pull` as ONE call that
+ * calls nothing itself: once a gcd forest has run, V8 charges its bytes to every caller
+ * that inlines `_pull`, for every kind, so keep it short. `A[l]` is the FIRST operand
+ * (see segGcdAt). `r = 0` marks `A[r]` as read.
+ * @param {Float64Array} A  aggregate column
+ * @param {number} x        node slot
+ * @param {number} l        left child slot (0 = NIL, holds the identity)
+ * @param {Float64Array} V  value column
+ * @param {number} r        right child slot (0 = NIL, holds the identity)
+ */
+function segGcdPull(A, x, l, V, r) {
+    let a = A[l], b = V[x];
+    while (b || (r && (b = A[r], r = 0, b))) { const q = a; a = b; b = q % b; }
+    A[x] = a;
 }
 
 /**
@@ -1150,8 +1185,8 @@ export class SegmentTree {
         let l = n + lo, r = n + hi + 1;
         // F4: ONE loop per kind. A single `let res` folded by a ternary whose last arm is
         // segGcd taints res into a HeapNumber box per level (RESEARCH 12.2.1); an isolated
-        // per-kind accumulator stays a raw double (sum) / Smi (gcd). Order-agnostic folds are
-        // correct because min / max / sum / gcd are all commutative (D-05).
+        // per-kind accumulator stays an unboxed local. Order-agnostic folds are correct
+        // because min / max / sum / gcd are all commutative (D-05).
         if (k === 2) {           // sum
             let res = 0;
             for (; l < r; l >>= 1, r >>= 1) {
@@ -1209,12 +1244,12 @@ export class SegmentTree {
         const t = this._t;
         let p = this._n + i;
         t[p] = value;
-        // F4: store into t[p] in EACH kind's branch -- no ternary phi that unifies a + b with
-        // segGcd's return (RESEARCH 12.2.1).
+        // F4: store into t[p] in EACH kind's branch -- no ternary phi that unifies a + b with a
+        // returned gcd (RESEARCH 12.2.1). segGcdAt does the gcd store: no double crosses the call.
         if (k === 2) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; t[p] = t[c] + t[c + 1]; } }
         else if (k === 0) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; const a = t[c], b = t[c + 1]; t[p] = a < b ? a : b; } }
         else if (k === 1) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; const a = t[c], b = t[c + 1]; t[p] = a > b ? a : b; } }
-        else { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; t[p] = segGcd(t[c], t[c + 1]); } }
+        else { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; segGcdAt(t, p, c, t, c + 1); } }
         return this;
     }
 
@@ -1245,7 +1280,7 @@ export class SegmentTree {
         if (k === 2) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; t[p] = t[c] + t[c + 1]; } }
         else if (k === 0) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; const a = t[c], b = t[c + 1]; t[p] = a < b ? a : b; } }
         else if (k === 1) { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; const a = t[c], b = t[c + 1]; t[p] = a > b ? a : b; } }
-        else { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; t[p] = segGcd(t[c], t[c + 1]); } }
+        else { for (p >>= 1; p >= 1; p >>= 1) { const c = p << 1; segGcdAt(t, p, c, t, c + 1); } }
         return this;
     }
 
@@ -6240,8 +6275,8 @@ export class SegmentTree2D {
         const L0 = R + r1, R0 = R + r2 + 1;
         // F4: ONE body per kind. A shared `let res` folded by a ternary whose last arm is segGcd
         // taints res into a HeapNumber box per node (RESEARCH 12.2.1); an isolated per-kind
-        // accumulator stays a raw double (sum) / Smi (gcd). Order-agnostic folds are correct
-        // because min / max / sum / gcd are all commutative (class RISK note).
+        // accumulator stays an unboxed local (gcd: Euclid written in the loop, no call). Order-agnostic
+        // folds are correct because min / max / sum / gcd are all commutative (class RISK note).
         if (k === 2) {           // sum
             let res = 0;
             for (let l = L0, r = R0; l < r; l >>= 1, r >>= 1) {
@@ -6268,8 +6303,21 @@ export class SegmentTree2D {
         }
         let res = 0;             // gcd (identity 0)
         for (let l = L0, r = R0; l < r; l >>= 1, r >>= 1) {
-            if (l & 1) { const b = l * w; for (let cl = cl0, cr = cr0; cl < cr; cl >>= 1, cr >>= 1) { if (cl & 1) res = segGcd(res, t[b + cl++]); if (cr & 1) res = segGcd(res, t[b + --cr]); } l++; }
-            if (r & 1) { const b = (--r) * w; for (let cl = cl0, cr = cr0; cl < cr; cl >>= 1, cr >>= 1) { if (cl & 1) res = segGcd(res, t[b + cl++]); if (cr & 1) res = segGcd(res, t[b + --cr]); } }
+            if (l & 1) {
+                const b = l * w;
+                for (let cl = cl0, cr = cr0; cl < cr; cl >>= 1, cr >>= 1) {
+                    if (cl & 1) { let e = t[b + cl++]; while (e !== 0) { const rr = res % e; res = e; e = rr; } }
+                    if (cr & 1) { let e = t[b + --cr]; while (e !== 0) { const rr = res % e; res = e; e = rr; } }
+                }
+                l++;
+            }
+            if (r & 1) {
+                const b = (--r) * w;
+                for (let cl = cl0, cr = cr0; cl < cr; cl >>= 1, cr >>= 1) {
+                    if (cl & 1) { let e = t[b + cl++]; while (e !== 0) { const rr = res % e; res = e; e = rr; } }
+                    if (cr & 1) { let e = t[b + --cr]; while (e !== 0) { const rr = res % e; res = e; e = rr; } }
+                }
+            }
         }
         return res;
     }
@@ -6299,15 +6347,16 @@ export class SegmentTree2D {
         // Leaf row: write the leaf cell, then climb THIS row's col-tree on c's path.
         const lb = (R + r) * w;
         t[lb + cLeaf] = value;
-        // F4: store into t[...] via a per-kind branch, never a ternary whose last arm is segGcd
+        // F4: store into t[...] via a per-kind branch, never a ternary whose last arm is a returned gcd
         // (which taints the pure-double sum store into a transient box per node, RESEARCH 12.2.1).
+        // segGcdAt does the gcd store: no double crosses the call.
         for (let jj = cLeaf >> 1; jj >= 1; jj >>= 1) {
             const j2 = jj << 1;
             const a = t[lb + j2], b = t[lb + j2 + 1];
             if (k === 2) t[lb + jj] = a + b;
             else if (k === 0) t[lb + jj] = a < b ? a : b;
             else if (k === 1) t[lb + jj] = a > b ? a : b;
-            else t[lb + jj] = segGcd(a, b);
+            else segGcdAt(t, lb + jj, lb + j2, t, lb + j2 + 1);
         }
         // Climb the ROW-tree. At each ancestor: recompute the changed leaf column
         // from the two row-children FIRST, THEN climb that row-node's col-tree.
@@ -6317,14 +6366,14 @@ export class SegmentTree2D {
             if (k === 2) t[bi + cLeaf] = a + b;
             else if (k === 0) t[bi + cLeaf] = a < b ? a : b;
             else if (k === 1) t[bi + cLeaf] = a > b ? a : b;
-            else t[bi + cLeaf] = segGcd(a, b);
+            else segGcdAt(t, bi + cLeaf, c0 + cLeaf, t, c1 + cLeaf);
             for (let jj = cLeaf >> 1; jj >= 1; jj >>= 1) {
                 const j2 = jj << 1;
                 const x = t[bi + j2], y = t[bi + j2 + 1];
                 if (k === 2) t[bi + jj] = x + y;
                 else if (k === 0) t[bi + jj] = x < y ? x : y;
                 else if (k === 1) t[bi + jj] = x > y ? x : y;
-                else t[bi + jj] = segGcd(x, y);
+                else segGcdAt(t, bi + jj, bi + j2, t, bi + j2 + 1);
             }
         }
         return this;
@@ -7126,9 +7175,9 @@ export class PersistentSegTree {
     /**
      * Read-only range fold (see query), ITERATIVE (F10): the recursive form had DOUBLE returns that
      * box per level; this descends a manual (node, lo, hi) stack over `_qstk` and folds every
-     * fully-covered node into ONE per-kind accumulator -- a raw double (sum) / Smi (gcd), never a
-     * `let` tainted by segGcd's return (RESEARCH 12.2.1). Order-agnostic folds are correct because
-     * min / max / sum / gcd are commutative. Off-path children are shared with the parent version,
+     * fully-covered node into ONE per-kind accumulator, an unboxed local, never a `let` tainted by a
+     * returned gcd (RESEARCH 12.2.1): the gcd arm runs Euclid in the loop. Order-agnostic folds are
+     * correct because min / max / sum / gcd are commutative. Off-path children are shared with the parent version,
      * so no copy, no allocation. O(log n).
      * @private
      */
@@ -7173,7 +7222,11 @@ export class PersistentSegTree {
         let acc = 0;                       // gcd (identity 0)
         while (sp > 0) {
             const nhi = stk[--sp], nlo = stk[--sp], node = stk[--sp];
-            if (lo <= nlo && nhi <= hi) { acc = segGcd(acc, V[node]); continue; }
+            if (lo <= nlo && nhi <= hi) {
+                let b = V[node];
+                while (b !== 0) { const rr = acc % b; acc = b; b = rr; }
+                continue;
+            }
             const mid = (nlo + nhi) >> 1;
             if (lo <= mid) { stk[sp++] = L[node]; stk[sp++] = nlo; stk[sp++] = mid; }
             if (hi > mid) { stk[sp++] = R[node]; stk[sp++] = mid + 1; stk[sp++] = nhi; }
@@ -7258,11 +7311,11 @@ export class PersistentSegTree {
         this._left[nn] = l;
         this._right[nn] = r;
         const k = this._k, a = this._val[l], b = this._val[r], V = this._val;
-        // F4: per-kind store, no segGcd ternary phi.
+        // F4: per-kind store, no shared ternary phi; segGcdAt does the gcd store (no double crosses it).
         if (k === 2) V[nn] = a + b;
         else if (k === 0) V[nn] = a < b ? a : b;
         else if (k === 1) V[nn] = a > b ? a : b;
-        else V[nn] = segGcd(a, b);
+        else segGcdAt(V, nn, l, V, r);
         return nn;
     }
 
@@ -8980,16 +9033,16 @@ export class LinkCutTree {
      * away. 0 B/op.
      */
     _pull(x) {
-        const l = this._l[x], r = this._r[x], k = this._k;
-        const al = this._agg[l], ar = this._agg[r], v = this._val[x];
+        const A = this._agg, l = this._l[x], al = A[l], r = this._r[x], ar = A[r];
+        const V = this._val, v = V[x], k = this._k;
         // F3: store into _agg[x] in EACH branch -- no shared `let a` phi that unifies the
-        // pure-double sum arm with segGcd's (non-inlined) return and taints every kind's
-        // accumulator into a HeapNumber box per level (RESEARCH 12.2.1).
-        const A = this._agg;
+        // pure-double sum arm with a returned gcd and taints every kind's accumulator into a
+        // HeapNumber box per level (RESEARCH 12.2.1). segGcdPull does the gcd store: no double
+        // crosses the call.
         if (k === 0) { const m = al < v ? al : v; A[x] = m < ar ? m : ar; }
         else if (k === 1) { const m = al > v ? al : v; A[x] = m > ar ? m : ar; }
         else if (k === 2) { A[x] = al + v + ar; }
-        else { A[x] = segGcd(segGcd(al, v), ar); }
+        else { segGcdPull(A, x, l, V, r); }
     }
 
     /**
@@ -9512,8 +9565,9 @@ export class EulerTourTree {
      * @private Recompute `_size[x]` / `_vcnt[x]` / `_agg[x]` from `x`'s children and own value via the
      * ctor-frozen inline `_k` switch. A vertex slot (`x <= _cap`) counts 1 toward `_vcnt`; an arc slot
      * counts 0. `_agg[NIL]` is the fold identity so a missing child folds away. F3: store into `_agg[x]`
-     * in EACH branch -- no shared phi that unifies the pure-double sum arm with segGcd's non-inlined
-     * return into a HeapNumber box per level (RESEARCH 12.2.1). 0 B/op.
+     * in EACH branch -- no shared phi that unifies the pure-double sum arm with a returned gcd into a
+     * HeapNumber box per level (RESEARCH 12.2.1); segGcdPull does the gcd store, so no double crosses
+     * the call. 0 B/op.
      */
     _pull(x) {
         const L = this._left, R = this._right, l = L[x], r = R[x], k = this._k;
@@ -9524,7 +9578,7 @@ export class EulerTourTree {
         if (k === 0) { const m = al < v ? al : v; A[x] = m < ar ? m : ar; }
         else if (k === 1) { const m = al > v ? al : v; A[x] = m > ar ? m : ar; }
         else if (k === 2) { A[x] = al + v + ar; }
-        else { A[x] = segGcd(segGcd(al, v), ar); }
+        else { segGcdPull(A, x, l, V, r); }
     }
 
     /**
@@ -9650,8 +9704,9 @@ export class EulerTourTree {
      * @private Fold the nodes at ranks [lo, hi] (inclusive) of tour `root` INTO `this._acc[0]` (the caller
      * seeds it with the identity). NON-mutating, ITERATIVE: locate the split node, then two one-sided boundary
      * walks (O(height), no extra stack). The accumulator stays in the `_acc` slot across every step and each
-     * kind stores directly into it -- no shared phi, no per-level box. All admitted folds are commutative, so
-     * the walk order is irrelevant. 0 B/op internally (the public caller boxes the single returned double).
+     * kind stores directly into it (gcd inside segGcdAt) -- no shared phi, no per-level box. All admitted
+     * folds are commutative, so the walk order is irrelevant. 0 B/op internally (the public caller boxes
+     * the single returned double).
      */
     _foldRange(root, lo, hi) {
         if (lo > hi) return;
@@ -9666,14 +9721,14 @@ export class EulerTourTree {
         }
         if (t === 0) return;
         const rt = base + SZ[L[t]];
-        { const w = V[t]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { AC[0] = segGcd(AC[0], w); } }
+        { const w = V[t]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { segGcdAt(AC, 0, 0, V, t); } }
         // left boundary: ranks [lo, rt-1] inside the left subtree of t.
         let cur = L[t], cb = base;
         while (cur !== 0) {
             const cr = cb + SZ[L[cur]];
             if (cr >= lo) {
-                { const w = V[cur]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { AC[0] = segGcd(AC[0], w); } }
-                { const w = A[R[cur]]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { AC[0] = segGcd(AC[0], w); } }
+                { const w = V[cur]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { segGcdAt(AC, 0, 0, V, cur); } }
+                { const w = A[R[cur]]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { segGcdAt(AC, 0, 0, A, R[cur]); } }
                 cur = L[cur];
             } else { cb = cr + 1; cur = R[cur]; }
         }
@@ -9682,8 +9737,8 @@ export class EulerTourTree {
         while (cur !== 0) {
             const cr = cb + SZ[L[cur]];
             if (cr <= hi) {
-                { const w = A[L[cur]]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { AC[0] = segGcd(AC[0], w); } }
-                { const w = V[cur]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { AC[0] = segGcd(AC[0], w); } }
+                { const w = A[L[cur]]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { segGcdAt(AC, 0, 0, A, L[cur]); } }
+                { const w = V[cur]; if (k === 0) { if (w < AC[0]) AC[0] = w; } else if (k === 1) { if (w > AC[0]) AC[0] = w; } else if (k === 2) { AC[0] = AC[0] + w; } else { segGcdAt(AC, 0, 0, V, cur); } }
                 cb = cr + 1; cur = R[cur];
             } else { cur = L[cur]; }
         }

@@ -127,3 +127,9 @@ No tagged phi in `_pull` (12.2.1); `<= 1 box/op` for double returns from non-inl
   test assertion).
 - The twentieth member; prior members stay byte-identical (only the `LogN.js` header + `VERSION` change, plus
   the LCT doc cross-reference to the now-shipped sibling).
+
+## Amendment 2026-12-30 (LEDGER #85 -- the gcd stores are slot-form)
+
+D-ETT4 speaks of `segGcd`'s non-inlined return. `_pull` now stores the `gcd` aggregate through `segGcdPull`
+and the range fold through `segGcdAt`: both read and write typed arrays and return nothing. The folds and
+the results are unchanged.

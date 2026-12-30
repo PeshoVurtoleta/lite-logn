@@ -108,3 +108,9 @@ out-of-domain-gcd entries before the tree is usable.
   CLOSED.
 - **Grow the arena on demand.** Rejected: a lazy grow reallocates the backing typed arrays and breaks
   the 0-B/op gate; fixed capacity fails closed instead.
+
+## Amendment 2026-12-30 (LEDGER #85 -- no double crosses a gcd call)
+
+D-PST5 says the fold reuses the shared `segGcd` helper. That now holds for `build` and the other cold paths
+only. The path copy stores through `segGcdAt`, and `query` runs Euclid in its own loop. The fold menu, the
+value contract and the results are unchanged.

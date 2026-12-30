@@ -117,14 +117,15 @@ async function main() {
     _g9obs.observe({ entryTypes: ['gc'] });
     function g9MinorNow() { return _g9minor; }
 
-    // SegmentTree 1D F4 (segGcd) is NOT gated here: torture's multi-phase single process
+    // SegmentTree 1D F4 (in 1.3.0 one shared branch mixed the sum with a returned gcd) is NOT
+    // gated here: torture's multi-phase single process
     // tiers SegmentTree.update/query into a state that optimizes the sum-fold frac path
     // to a non-boxing Float64 store, and the reading is extremely tier-sensitive (probed
     // 0 / 61 / 253 depending on prior fold-usage history) -- not a reliable gate. F4 on a
     // 1D SegmentTree is caught AUTHORITATIVELY by the Kinds gate (the seg + noinline
-    // shards, a fresh process per member: 146 / 69, RED, deterministic 3x). torture's G9
-    // still proves F4 via SegmentTree2D.query and PST.update (same segGcd machinery,
-    // reliably RED here), plus F3 (LCT) and F10 (Treap).
+    // shards, a fresh process per member: 146 / 69 on 1.3.0, RED, deterministic 3x). torture's
+    // G9 still proves F4 via SegmentTree2D.query and PST.update (the same shared branch in
+    // 1.3.0, reliably RED here then), plus F3 (LCT) and F10 (Treap).
 
     const CYCLES = 4096;    // retention churn
     const HOT = 2000000;    // steady-state ops
@@ -1317,7 +1318,8 @@ async function main() {
     // ---- G9: frac + p31 value-fill lanes, MINOR-GC gated (stage G, v1.4.0) --
     // The 1.3.0 audit's boxing defects fire only when a NON-Smi double crosses a
     // fold: F3 (LinkCutTree _pull), F4 (SegmentTree / SegmentTree2D / PersistentSeg-
-    // Tree segGcd), F10 (Treap successor, WaveletTree quantile). Every prior torture
+    // Tree: a shared branch that mixed the sum with a returned gcd), F10 (Treap
+    // successor, WaveletTree quantile). Every prior torture
     // input is a `& 0xffff` Smi, so those defects were invisible here. The box is
     // TRANSIENT (a young HeapNumber, scavenged), so measureAllocs (RETAINED bytes)
     // reads ~0 for it -- the WRONG instrument. These lanes are gated by a MINOR-GC

@@ -44,6 +44,8 @@ import { parseFlags, pinnedSemiSpaceOk, pretenuringOff, noinlineOk } from './Fla
 // predates it (a revert check runs the old registry under this gate). A registry that declares a
 // `twin` without exporting twinVerdict fails every twin test below with a TypeError: closed.
 import * as KINDS from './Kinds.mjs';
+// Read the same way: a registry without the list exempts no lane from the stale check.
+const MAY_READ_ZERO = KINDS.MAY_READ_ZERO || new Set();
 
 const SHARD = process.env.LOGN_SHARD || 'lct';
 const sh = SHARDS[SHARD];
@@ -119,8 +121,11 @@ for (const m of measured) {
     }
     rows.push({ id: m.id, kind: m.kind, io: m.io, k: m.k, scav: m.scav, budget, pass, verdict, defer });
     // Blocker 3: a BOUNDARY lane that reads ~0 where it declares a boundary box (k>=1)
-    // is a STALE entry (a gate hole) -- the k-budget would silently hide a regression.
-    if (!IS_NOINLINE && BOUNDARY.has(m.id) && m.k >= 1 && m.scav <= 2) staleBoundary.push(m.id + ' [' + m.kind + '] reads ' + m.scav + ' but declares k=' + m.k);
+    // is a STALE entry (a gate hole) -- the k-budget would silently hide a regression. A lane named in
+    // MAY_READ_ZERO is exempt: it reads 0 or its k boxes, by Node version.
+    if (!IS_NOINLINE && BOUNDARY.has(m.id) && !MAY_READ_ZERO.has(m.id) && m.k >= 1 && m.scav <= 2) {
+        staleBoundary.push(m.id + ' [' + m.kind + '] reads ' + m.scav + ' but declares k=' + m.k);
+    }
     process.stdout.write(
         'LANE\t' + SHARD + '\t' + m.id + '\t' + m.kind + '\tk' + m.k + '\t' +
         m.scav + '\t' + budget + '\t' + verdict + (defer ? '\t' + defer : '') + '\n');

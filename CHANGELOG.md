@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The `gcd` fold could allocate 16-byte number objects inside one operation, at each tree level. It did so
+  for values too large for a small integer, where V8 did not inline the gcd helper. The ops with a failing lane:
+  `SegmentTree` `update` / `setFrom`; `SegmentTree2D` `query` / `update`; `PersistentSegTree` `query` /
+  `update`; `LinkCutTree` `setValue`, `pathAggregate`, `cut`, `link`, `evert`; `EulerTourTree` `setValue`,
+  `subtreeAggregate`, `cut`, `link`.
+- No partial gcd passes through a call inside these ops now. A `gcd` op has the same budget as the other
+  folds: at most one box for each double argument and one for each double return, and only where V8 does
+  not inline the call that carries it. `PersistentSegTree` carries both through a private method, so its
+  `query` and `update` may box once also where V8 inlines the public call.
+- Results are the same. No API change.
+- The gate: 14 of the new `gcd` lanes fail on the old code. All 832 cells of the kinds run and all 705
+  cells of the noinline run pass. Speed was not measured.
+
 ### Docs
 
 - GUIDE: new recipe "expiry (TTL)" for ordered keys that expire: a `Treap` by key and a `BinaryHeap` by
@@ -18,9 +33,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   did not change.
 - README and `llms.txt`: corrected the zero-box wording. Only `Fenwick.setFrom`, `Fenwick.searchFrom`,
   `SegmentTree.setFrom` and `WaveletTree.quantileInto` pass a double through a caller-owned `Float64Array`.
-  A call that V8 does not inline may box a fractional / large argument or return in other ops, and the
-  helper of the `gcd` fold may box large values at each step. The allocation table now says what its `0 B/op`
-  counts.
+  A call that V8 does not inline may box a fractional / large argument or return in other ops. The
+  allocation table now says what its `0 B/op` counts.
 
 ### Testing
 
@@ -28,7 +42,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   compares every output with its comment. It also compares each recipe with a plain model in seeded
   runs, and checks that a refused call changes nothing. Thirty-one broken copies of the code must fail.
 - New `test/DocTruthZeroBox.test.mjs` (2 tests). It checks that the zero-box methods named in the README
-  and `llms.txt` are the ones `LogN.d.ts` declares with a `Float64Array` parameter.
+  and `llms.txt` are the ones `LogN.d.ts` declares with a `Float64Array` parameter, and that neither the
+  README Zero-GC note nor the `llms.txt` zero-allocation bullet calls the `gcd` fold an exception.
+- New `test/GcdFold.test.mjs` (19 tests) for the `gcd` fold of the five classes that have it.
+- New `gcd` lanes in `test/perf/Kinds.mjs`, with a new input kind `gcf` (large values with a large common
+  factor). `LCT.pathAggregate(u,v)` may now read no box or its one return box, because V8 inlines
+  that call on Node 26 and not on Node 22 and 24. Every other lane keeps its budget.
 - `@zakkster/lite-o1` 1.14.1 is a new devDependency, pinned exactly: the dual-index recipe imports
   `CuckooMap` from it, and the integer-id recipe imports `BitSet`. The package still has no `dependencies`.
 

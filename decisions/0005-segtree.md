@@ -99,3 +99,9 @@ arithmetic, not the byte count, is the hard ceiling.
 - **Reuse the `2n` layout for a future non-commutative fold.** Explicitly rejected
   as a standing rule: non-commutative folds are routed to a pow2 layout with
   ordered accumulators, never this one.
+
+## Amendment 2026-12-30 (LEDGER #85 -- the hot gcd folds no longer call segGcd)
+
+`segGcd(a, b)` takes and returns a double, so it is allocation-free only where V8 inlines it. It is now used
+by the cold `build` paths only. `update` / `setFrom` store through `segGcdAt`, which reads and writes typed
+arrays, and `query` runs Euclid in its loop. The fold, the domain and the results are unchanged.

@@ -71,6 +71,8 @@ export function makeInputs(kind) {
             case 'n31': a[i] = -(2 ** 31) - s; break;
             case 'p53': a[i] = 2 ** 53 - s; break;
             case 'p30': a[i] = 2 ** 30 + s; break;
+            // a large COMMON FACTOR (3 x 2^31): the gcd of any subset is >= 2^31, never a Smi
+            case 'gcf': a[i] = 6442450944 * (1 + (s & 7)); break;
             default: throw new Error('[Kinds] unknown kind: ' + String(kind));
         }
     }
@@ -80,6 +82,8 @@ export function makeInputs(kind) {
 export const ALL_KINDS = ['int', 'frac', 'p31', 'n31', 'p53'];
 export const GCD_KINDS = ['int', 'p31', 'p53'];      // gcd door rejects frac / negatives
 export const P30_KINDS = ['p30'];
+const GCF_KINDS = ['gcf'];                           // only the lanes that name it (kinds: ...) run it
+const GCD_FOLD_KINDS = GCD_KINDS.concat(GCF_KINDS);  // the gcd-* groups
 
 // --- async minor-GC counter (rule 4) ----------------------------------------
 let _minor = 0;
@@ -166,7 +170,20 @@ function fillLct(kind, fold) { const t = new LinkCutTree(CAP, fold); const v = m
 // EulerTourTree: a CAP-vertex CHAIN (link i -> i-1) so subtreeAggregate(v, v-1) and subtreeSize(v, v-1)
 // address a real edge for every v in [1, CAP). Values from the kind, so a frac / p31 fold boxes its return.
 function fillEtt(kind, fold) { const t = new EulerTourTree(CAP, fold); const v = makeInputs(kind); for (let i = 0; i < CAP; i++) t.setValue(i, v[i & INMASK]); for (let i = 1; i < CAP; i++) t.link(i, i - 1); return t; }
-// N2: warm segGcd across gcd / min / max BEFORE building the sum instance.
+// The gcd lanes whose op restructures (or everts) a forest run on a CHAIN-vertex chain: they pull 13 to
+// 68 nodes per op, up to two gcds each, and at CAP vertices one shard would eat the 180 s wall budget.
+const CHAIN = 64;
+const CHAIN_MASK = CHAIN - 1;
+function fillGcdChain(Cls, kind) {
+    const t = new Cls(CHAIN, 'gcd');
+    const v = makeInputs(kind);
+    for (let i = 0; i < CHAIN; i++) t.setValue(i, v[i]);
+    for (let i = 1; i < CHAIN; i++) t.link(i, i - 1);
+    return t;
+}
+
+// N2: warm the shared fold bodies (_pull, its gcd arm included) across gcd / min / max / sum on small
+// trees BEFORE building the measured sum instance.
 function fillLctN2(kind, fold) {
     for (const wf of ['gcd', 'min', 'max', 'sum']) {
         const w = new LinkCutTree(256, wf);
@@ -271,9 +288,10 @@ const RAW_LANES = [
       run: (st, IN, base, sink, si) => { const f = st.f, s = st.side; let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; a += f.at(k & (s - 1), (k >> 6) & (s - 1)); } sink[si & SINKMASK] = a; } },
 
     // ---- SegmentTree 1D (folds; sum/min/max cross all kinds, gcd skips frac/n31).
-    // Runs in a NORMAL shard AND the noinline shard: the reviewer's --trace-turbo-
-    // inlining shows update IS inlined into `run` yet still boxes frac (293), because
-    // the boxing is the segGcd tagged-phi (F4), not an inline-budget artefact. ----
+    // Runs in a NORMAL shard AND the noinline shard. In the audited 1.3.0 build the
+    // reviewer's --trace-turbo-inlining showed update inlined into `run` yet still boxing
+    // frac (293): a shared branch mixed the sum with a returned gcd (F4). The per-kind
+    // stores (1.4.0) removed it; frac now reads within the one argument box (k=1). ----
     { id: 'SegmentTree.update', io: 'doubleIO', group: 'seg', fold: 'sum', noinline: true, make: (k) => fillSeg(k, 'sum'),
       run: (s, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; s.update(k & MASK, IN[k & INMASK]); a += (k & MASK); } sink[si & SINKMASK] = a; } },
     { id: 'SegmentTree.query', io: 'doubleIO', group: 'seg', fold: 'sum', noinline: true, make: (k) => fillSeg(k, 'sum'),
@@ -471,6 +489,195 @@ const RAW_LANES = [
     { id: 'ETT.hasEdge', io: 'zero', k: 0, group: 'ett', fold: 'sum', make: (k) => fillEtt(k, 'sum'),
       run: (t, IN, base, sink, si) => { let a = 0; for (let j = 0; j < CHUNK; j++) { const k = (base + j) | 0; const v = 1 + (k & (MASK >> 1)); if (t.hasEdge(v, v - 1)) a += 1; } sink[si & SINKMASK] = a; } },
 
+    // ---- the gcd fold, every hot op that folds (gcd-seg / gcd-seg2d / gcd-pst / gcd-lct / gcd-ett) ----
+    // Kind 'gcf' (makeInputs) is the one that shows a double crossing a gcd helper: every value AND every
+    // partial gcd but the identity 0 stays >= 2^31, so each crossing is a HeapNumber. Under int / p31 / p53
+    // a partial gcd falls into Smi range near the leaves and most crossings are free. Own groups, own
+    // children, no p30 row (a gcd of p30 inputs is a Smi). SegmentTree.query/gcf and
+    // ETT.componentAggregate/gcd call no gcd helper on the measured path: they are the controls. Each
+    // cut/link op removes and re-adds the SAME edge (x, x - 1), so the forest is the full chain again
+    // after every op; each evert moves the root.
+    { id: 'SegmentTree.update/gcd', io: 'doubleIO', group: 'gcd-seg', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillSeg(k, 'gcd'),
+      run: (s, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            s.update(k & MASK, IN[k & INMASK]);
+            a += (k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'SegmentTree.setFrom/gcd', io: 'zero', k: 0, group: 'gcd-seg', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => ({ s: fillSeg(k, 'gcd'), src: fillStaticSrc(k) }),
+      run: (st, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            st.s.setFrom(st.src, k & MASK);
+            a += (k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'SegmentTree.query/gcf', io: 'doubleIO', group: 'gcd-seg', fold: 'gcd', kinds: ['gcf'],
+      make: (k) => fillSeg(k, 'gcd'),
+      run: (s, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const lo = k & 2047;
+            a += s.query(lo, lo + 50);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'SegmentTree2D.query/gcd', io: 'doubleIO', group: 'gcd-seg2d', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillSeg2d(k, 'gcd'),
+      run: (st, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const s = st.s, sd = st.side, r = k & (sd - 1), c = (k >> 6) & (sd - 1);
+            a += s.query(r, c, r + 8 < sd ? r + 8 : sd - 1, c + 8 < sd ? c + 8 : sd - 1);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'SegmentTree2D.update/gcd', io: 'doubleIO', group: 'gcd-seg2d', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillSeg2d(k, 'gcd'),
+      run: (st, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const s = st.s, sd = st.side, r = k & (sd - 1), c = (k >> 6) & (sd - 1);
+            s.update(r, c, IN[k & INMASK]);
+            a += r;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'PST.query/gcd', io: 'doubleIO', group: 'gcd-pst', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillPst(k, 'gcd'),
+      run: (p, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const lo = k & 2047;
+            a += p.query(0, lo, lo + 50);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'PST.update/gcd', io: 'doubleIO', group: 'gcd-pst', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillPst(k, 'gcd'),
+      run: (p, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            if (p.versions >= p.versionCapacity) p.clear();
+            a += p.update(p.versions - 1, k & MASK, IN[k & INMASK]);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'LCT.setValue/gcd', io: 'doubleIO', group: 'gcd-lct', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillLct(k, 'gcd'),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            t.setValue(k & MASK, IN[k & INMASK]);
+            a += (k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'LCT.pathAggregate(v)/gcd', io: 'doubleIO', group: 'gcd-lct', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillLct(k, 'gcd'),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            a += t.pathAggregate(k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'LCT.pathAggregate(u,v)/gcd', io: 'doubleIO', group: 'gcd-lct', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillGcdChain(LinkCutTree, k),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            a += t.pathAggregate(k & CHAIN_MASK, (k * 3 + 7) & CHAIN_MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'LCT.cut/link/gcd', io: 'zero', k: 0, group: 'gcd-lct', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillGcdChain(LinkCutTree, k),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const x = 1 + (k & (CHAIN_MASK >> 1));
+            t.evert(x - 1);
+            t.cut(x);
+            t.link(x, x - 1);
+            a += x;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'LCT.evert/gcd', io: 'zero', k: 0, group: 'gcd-lct', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillGcdChain(LinkCutTree, k),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const u = k & CHAIN_MASK;
+            t.evert(u);
+            a += u;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'ETT.setValue/gcd', io: 'doubleIO', group: 'gcd-ett', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillEtt(k, 'gcd'),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            t.setValue(k & MASK, IN[k & INMASK]);
+            a += (k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'ETT.subtreeAggregate/gcd', io: 'doubleIO', group: 'gcd-ett', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillEtt(k, 'gcd'),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const v = 1 + (k & (MASK >> 1));
+            a += t.subtreeAggregate(v, v - 1);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'ETT.componentAggregate/gcd', io: 'doubleIO', group: 'gcd-ett', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillEtt(k, 'gcd'),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            a += t.componentAggregate(k & MASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'ETT.cut/link/gcd', io: 'zero', k: 0, group: 'gcd-ett', fold: 'gcd', kinds: GCD_FOLD_KINDS,
+      make: (k) => fillGcdChain(EulerTourTree, k),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const v = 1 + (k & (CHAIN_MASK >> 1));
+            t.cut(v, v - 1);
+            t.link(v, v - 1);
+            a += v;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+
     // ---- QuadHeap (v1.6.0; the standalone 4-ary preset of BinaryHeap, same surface) ----
     // Seven lanes, each its OWN closure literal with the io and run body of its BinaryHeap lane and a
     // `twin` naming that lane (Harness.test.mjs pins the mirror statically). Group 'binheap', so a lane and
@@ -497,7 +704,7 @@ const RAW_LANES = [
 // against a pre-1.4.0 LogN.js, e.g. regenerating G-EXIT-1.3.0.md), so the registry stays runnable
 // against either version. Membership is checked on the class prototype -- no instance needed.
 const NEW_140 = new Set(['Fenwick.setFrom', 'Fenwick.search', 'Fenwick.searchFrom', 'SegmentTree.setFrom',
-    'WaveletTree.quantileInto', 'WaveletTree.rebuildFrom']);
+    'SegmentTree.setFrom/gcd', 'WaveletTree.quantileInto', 'WaveletTree.rebuildFrom']);
 const HAS_140 = typeof Fenwick.prototype.setFrom === 'function' &&
     typeof Fenwick.prototype.search === 'function' &&
     typeof Fenwick.prototype.searchFrom === 'function' &&
@@ -529,7 +736,9 @@ export function kindsFor(lane, override) {
 //   - a 'min' return is the smallest input: p31 min = 2^31 and n31 min << -2^31 are
 //     non-Smi, p30 min = 2^30 and int are Smi;
 //   - a 'max' return is the largest input: n31 max = -2^31 and p30 max < 2^31 are Smi
-//     (blocker 1), p31 / p53 / frac are non-Smi.
+//     (blocker 1), p31 / p53 / frac are non-Smi;
+//   - a 'gcd' return is the gcd of a range: a Smi on int / p31 / p53 (the values share no large factor),
+//     non-Smi only on gcf, whose values share the factor 3 x 2^31.
 export const ZERO_BUDGET = 2;
 const SIG = {
     'BinaryHeap.push/pop': [1, 'none'], 'BinaryHeap.changeKey': [1, 'none'], 'BinaryHeap.topKey': [0, 'min'],
@@ -551,7 +760,9 @@ const SIG = {
     'SegmentTree.update/min': [1, 'none'], 'SegmentTree.query/min': [0, 'min'], 'SegmentTree.update/max': [1, 'none'],
     'SegmentTree2D.query': [0, 'sum'], 'SegmentTree2D.update': [1, 'none'], 'SegmentTree2D.at': [0, 'idv'], 'SegmentTree2D.query/min': [0, 'min'],
     // gcd of the range is a Smi on every kind this lane runs (int / p31 / p53 / p30 -- verified
-    // 2048/2048 by gcdcheck.mjs), so its true k=0; the steady 12 is an INTERNAL segGcd box (A1, F4).
+    // 2048/2048 by gcdcheck.mjs), so its true k=0. In the audited 1.3.0 build it read a steady 12 from
+    // an INTERNAL segGcd box (A1, F4); the per-kind stores (1.4.0) and the helper-free query removed
+    // it, and the lane reads 0 now.
     'SegmentTree.query/gcd': [0, 'none'],
     'PST.update': [1, 'none'], 'PST.query': [0, 'sum'], 'PST.at': [0, 'idv'], 'PST.query/min': [0, 'min'],
     'MinMaxHeap.push/popMin': [1, 'none'], 'MinMaxHeap.popMax': [1, 'none'], 'MinMaxHeap.peekMinKey': [0, 'min'], 'MinMaxHeap.peekMaxKey': [0, 'max'],
@@ -567,6 +778,14 @@ const SIG = {
     // connected / cut/link / componentSize / subtreeSize / hasEdge cross no double, return a Smi (k=0).
     'ETT.setValue': [1, 'none'], 'ETT.subtreeAggregate': [0, 'sum'], 'ETT.componentAggregate': [0, 'sum'], 'ETT.at': [0, 'idv'],
     'ETT.connected': [0, 'none'], 'ETT.cut/link': [0, 'none'], 'ETT.componentSize': [0, 'none'], 'ETT.subtreeSize': [0, 'none'], 'ETT.hasEdge': [0, 'none'],
+    // the gcd-* groups: value args as in the sum lanes; a folded return is 'gcd' (non-Smi only on gcf).
+    'SegmentTree.update/gcd': [1, 'none'], 'SegmentTree.setFrom/gcd': [0, 'none'], 'SegmentTree.query/gcf': [0, 'gcd'],
+    'SegmentTree2D.query/gcd': [0, 'gcd'], 'SegmentTree2D.update/gcd': [1, 'none'],
+    'PST.query/gcd': [0, 'gcd'], 'PST.update/gcd': [1, 'none'],
+    'LCT.setValue/gcd': [1, 'none'], 'LCT.pathAggregate(v)/gcd': [0, 'gcd'], 'LCT.pathAggregate(u,v)/gcd': [0, 'gcd'],
+    'LCT.cut/link/gcd': [0, 'none'], 'LCT.evert/gcd': [0, 'none'],
+    'ETT.setValue/gcd': [1, 'none'], 'ETT.subtreeAggregate/gcd': [0, 'gcd'], 'ETT.componentAggregate/gcd': [0, 'gcd'],
+    'ETT.cut/link/gcd': [0, 'none'],
 };
 // map lanes (Treap / Scapegoat / SkipList / SplayTree / SortedArray) share a signature by op.
 const MAP_SIG = { get: [1, 'none'], has: [1, 'none'], set: [1, 'none'], delete: [1, 'none'], successor: [1, 'idv'], predecessor: [1, 'idv'], rank: [1, 'none'], select: [0, 'idv'] };
@@ -584,12 +803,15 @@ function sigOf(lane) {
 // A COPY of a lane's [da, ret] signature (throws, like sigOf, when the lane has none). Read-only door
 // for Harness.test.mjs's static twin parity check; the table itself stays private.
 export function laneSig(lane) { const s = sigOf(lane); return [s[0], s[1]]; }
-function argNonSmi(kind) { return kind === 'frac' || kind === 'p31' || kind === 'n31' || kind === 'p53'; }
+function argNonSmi(kind) {
+    return kind === 'frac' || kind === 'p31' || kind === 'n31' || kind === 'p53' || kind === 'gcf';
+}
 function retNonSmi(ret, kind) {
     switch (ret) {
         case 'none': return false;
         case 'idv': return argNonSmi(kind);
         case 'sum': return kind !== 'int';                                   // p30 sum overflows Smi
+        case 'gcd': return kind === 'gcf';                                   // the only kind with a large common factor
         case 'min': return kind === 'frac' || kind === 'p31' || kind === 'p53' || kind === 'n31';
         case 'max': return kind === 'frac' || kind === 'p31' || kind === 'p53'; // n31 max = -2^31 (Smi), p30 max < 2^31 (Smi)
         default: return false;
@@ -664,20 +886,34 @@ export const BOUNDARY = new Set([
     'WaveletTree.access', 'WaveletTree.rank', 'WaveletTree.select', 'WaveletTree.quantile',
     // F3 CLOSED LCT.setValue and LCT.pathAggregate(v) to 0 in the normal shard (they no longer box a
     // boundary amount), so they LEAVE BOUNDARY and are gated at ZERO -- the stale-BOUNDARY check
-    // (Kinds.test.mjs) forced this removal. pathAggregate(u, v) still carries its single S7 return box
-    // (~13, within the k=1 budget), so it stays.
+    // (Kinds.test.mjs) forced this removal. pathAggregate(u, v) carries its single S7 return box (~13,
+    // within the k=1 budget) or reads 0, by Node version: it stays, and MAY_READ_ZERO below names it. Its
+    // warmed-polymorphic /n2 twin reads the one box.
     'LCT.pathAggregate(u,v)', 'LCT.pathAggregate(u,v)/n2',
     // ETT.subtreeAggregate carries its single S7 return box in the NORMAL shard too (its body -- two arcFind
     // probes + two rank climbs + a range fold -- does NOT inline into the measurement loop, so the 'sum'
     // return crosses the boundary and boxes ~1/op, within the k=1 budget). componentAggregate / at DO inline
     // (they read ~0 at ZERO), so they stay OUT of BOUNDARY -- the LCT.pathAggregate(u,v)-in vs (v)-out split.
     'ETT.subtreeAggregate',
+    // The gcd-* groups: each op whose sum lane is above. setFrom / cut/link / evert cross no double;
+    // LCT.setValue, LCT.pathAggregate(v), ETT.setValue and ETT.componentAggregate stay out, as their sum
+    // lanes do (gated at ZERO).
+    'SegmentTree.update/gcd', 'SegmentTree.query/gcf', 'SegmentTree2D.query/gcd', 'SegmentTree2D.update/gcd',
+    'PST.query/gcd', 'PST.update/gcd', 'LCT.pathAggregate(u,v)/gcd', 'ETT.subtreeAggregate/gcd',
 ]);
 // Removed (stage-G QA item 4): SegmentTree.query/gcd ([0,none]), LCT.findRoot / cut/link /
 // connected ([0,none]) all have k=0 for EVERY kind and shard, so being in BOUNDARY changed
 // no budget (k=0 -> ZERO either way) and the k>=1 stale check could never flag them. A
 // BOUNDARY entry that is k=0 in every (kind, shard) is meaningless; staleZeroBoundary() below
 // enumerates any such entry and Harness.test.mjs fails statically if one exists.
+
+// BOUNDARY lanes that may read their k boxes OR 0, so the stale check skips them; their budget stays the
+// k-budget. For a lane that V8 inlines on one Node line and not on another. LCT.pathAggregate(u,v): since the
+// gcd fold fix made the forest `_pull` smaller, the call inlines into its lane on node 26.8.2 (reads 0),
+// exactly at V8's limit (920 of 920 bytes) and in shard order only; on 22.23.4, 24.15.0 and 24.22.1 it
+// reads 12. In the ni- shard it always boxes, so a second box fails there and here. Keep this list short:
+// a lane that reads 0 on every Node line leaves BOUNDARY instead.
+export const MAY_READ_ZERO = new Set(['LCT.pathAggregate(u,v)']);
 
 export function budgetFor(lane, kind, isNoinline, B1) {
     // Default-safe: in the NORMAL shard a lane not in BOUNDARY is gated at k=0 (budget
@@ -734,7 +970,7 @@ export function driftGuardFor(kMax) {
 export function registryKMax() {
     let k = 0;
     for (const l of LANES) {
-        for (const kind of ALL_KINDS.concat(P30_KINDS)) {
+        for (const kind of ALL_KINDS.concat(P30_KINDS, GCF_KINDS)) {
             k = Math.max(k, laneK(l, kind, false), laneK(l, kind, true));
         }
     }
@@ -751,7 +987,7 @@ export function staleZeroBoundary() {
         const lane = LANES.find((l) => l.id === id);
         if (!lane) continue;                 // unknown-lane check lives elsewhere
         let kMax = 0;
-        for (const kind of ALL_KINDS.concat(P30_KINDS)) {
+        for (const kind of ALL_KINDS.concat(P30_KINDS, GCF_KINDS)) {
             kMax = Math.max(kMax, laneK(lane, kind, false), laneK(lane, kind, true));
         }
         if (kMax === 0) dead.push(id);
@@ -770,21 +1006,23 @@ const MEASURE_FLAGS = ['--max-semi-space-size=4', '--min-semi-space-size=4', '--
 const GROUPS = ['binheap', 'fenwick', 'fenwick2d', 'seg', 'seg2d', 'pst', 'treap',
     'scapegoat', 'skiplist', 'splay', 'sortedarray', 'minmax', 'binomial', 'pairing',
     'fib', 'mst', 'wt', 'cartesian', 'lct', 'ett'];
+// Groups that run their own normal + ni- child but NOT the p30 shard: the N2-warmed twin and the gcd fold.
+const EXTRA_GROUPS = ['lct-n2', 'gcd-seg', 'gcd-seg2d', 'gcd-pst', 'gcd-lct', 'gcd-ett'];
 
 const NOINLINE_FLAGS = MEASURE_FLAGS.concat(['--max-inlined-bytecode-size=0']);
 export const SHARDS = {};
 for (const g of GROUPS) SHARDS[g] = { groups: [g], flags: MEASURE_FLAGS.slice() };
-SHARDS['lct-n2'] = { groups: ['lct-n2'], flags: MEASURE_FLAGS.slice() };
-// N5: p30 runs the FULL lane set (every group) with kind p30.
+for (const g of EXTRA_GROUPS) SHARDS[g] = { groups: [g], flags: MEASURE_FLAGS.slice() };
+// N5: p30 runs every group of GROUPS with kind p30.
 SHARDS['p30'] = { groups: GROUPS.slice(), flags: MEASURE_FLAGS.slice(), kinds: 'p30' };
 // N3: the non-inlined consumer runs the FULL matrix, but PARALLELIZED one child per
 // member group (a single serial noinline process over all groups blows the 180 s
 // wall budget). Reviewer: BinaryHeap push/pop reads 49 under noinline -- a real
 // finding, so noinline is the full matrix, not a 3-lane subset.
-for (const g of GROUPS.concat(['lct-n2'])) SHARDS['ni-' + g] = { groups: [g], flags: NOINLINE_FLAGS.slice() };
+for (const g of GROUPS.concat(EXTRA_GROUPS)) SHARDS['ni-' + g] = { groups: [g], flags: NOINLINE_FLAGS.slice() };
 
-export const SHARDS_KINDS = GROUPS.concat(['lct-n2', 'p30']);
-export const SHARDS_NOINLINE = GROUPS.concat(['lct-n2']).map((g) => 'ni-' + g);
+export const SHARDS_KINDS = GROUPS.concat(EXTRA_GROUPS, ['p30']);
+export const SHARDS_NOINLINE = GROUPS.concat(EXTRA_GROUPS).map((g) => 'ni-' + g);
 
 // Select the lanes a shard runs.
 export function lanesForShard(shardId) {
@@ -813,5 +1051,7 @@ export const INJECTED = process.env.LOGN_INJECT || '';
 if (INJECTED) {
     process.stdout.write('INJECT\t' + INJECTED + '\n');
     const m = await import(pathToFileURL(INJECTED).href);
-    m.default({ LANES, BOUNDARY, SIG, SHARDS, MEASURE_FLAGS, NOINLINE_FLAGS, CHUNK, INMASK, SINKMASK, DEFERRED });
+    m.default({
+        LANES, BOUNDARY, MAY_READ_ZERO, SIG, SHARDS, MEASURE_FLAGS, NOINLINE_FLAGS, CHUNK, INMASK, SINKMASK, DEFERRED,
+    });
 }

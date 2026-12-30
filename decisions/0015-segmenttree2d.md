@@ -99,3 +99,8 @@ Fenwick2D.update / SegmentTree.update) use -- single-fit, rock-steady.
 - The commutative-only constraint is a documented boundary; non-commutative 2D folds are deferred to
   a future pow2-layout member if ever wanted.
 - The 4x space is the accepted, disclosed tradeoff for general rectangle folds.
+
+## Amendment 2026-12-30 (LEDGER #85 -- no double crosses a gcd call)
+
+D-S2-3 says `gcd` reuses the module `segGcd`. That now holds for the cold `build` only. `update` stores
+through `segGcdAt`, and `query` runs Euclid in its own loop. The folds and the results are unchanged.
