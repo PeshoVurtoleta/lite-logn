@@ -49,6 +49,7 @@ START -- what do you need?
 |
 +-- An ORDERED map / set (get / set / delete / successor /
 |   ordered iteration)?                                         -> SkipList (exp)     [v0.4.0]
+|   (integer ids in a known range? see "Recipe: integer ids" first)
 |
 +-- ORDER STATISTICS (rank / select) or set SURGERY (split /
 |   merge) on an ordered map?                                   -> Treap (exp)       [v0.5.0]
@@ -398,7 +399,8 @@ instance-local seed, so a fixed seed replays an identical structure.
   insert). If a hard worst-case matters, reach for a balanced BST member (a later
   tier) instead.
 - Your keys are bounded small integers and you want O(1). That is `@zakkster/lite-o1`
-  territory (SparseSet / a bucketed structure), not an O(log n) ordered map.
+  territory (SparseSet / a bucketed structure), not an O(log n) ordered map. For integer ids in a known range
+  that you read by order, see "Recipe: integer ids in a known range" below.
 
 **Measure it yourself:** `npm run witness` fits `get` and `set` against
 `nsPerOp = intercept + slope*log2(n)`. Both must clear the shared R^2 floor (0.958)
@@ -1402,6 +1404,156 @@ time that can be renewed.
 
 ---
 
+## Recipe: integer ids in a known range -- you may not need a tree
+
+**The problem.** Rows are keyed by an integer id from a range you know up front,
+AND they are read by order: the next id up, a window of ids, a rank. An ordered
+map is the usual answer. When the keys are ids in `0 .. RANGE - 1`, a bitset
+over the range already knows their order.
+
+**The recipe.** Keep three stores, all indexed by the id. A `BitSet` from
+`@zakkster/lite-o1` holds one bit per id: it answers "is it stored?" and finds
+the next or previous stored id. A `Float64Array` holds the value per id. A
+`Fenwick` holds 1 per stored id, so `rank(id)` is `prefix(id - 1)` and
+`select(k)` is `search(k + 1)`.
+
+```js
+import { BitSet } from '@zakkster/lite-o1';
+import { Fenwick } from '@zakkster/lite-logn';
+
+const RANGE = 1000;                      // ids are 0 .. RANGE - 1
+const present = new BitSet(RANGE);       // one bit per id: is it stored?
+const valueOf = new Float64Array(RANGE); // per id: its value
+const counts = new Fenwick(RANGE);       // 1 per stored id; only for rank and select
+let size = 0;                            // our own counter: BitSet.size is a full count
+
+function checkId(id) {
+  if (!Number.isInteger(id) || id < 0 || id >= RANGE) throw new RangeError('id out of range');
+}
+// ONE door for writes. true = a new id, false = an update.
+function put(id, value) {
+  checkId(id);
+  if (!Number.isFinite(value)) throw new TypeError('value must be finite');
+  valueOf[id] = value;
+  if (present.test(id)) return false;
+  present.set(id);
+  counts.update(id, 1);
+  size++;
+  return true;
+}
+function remove(id) {
+  checkId(id);
+  if (!present.test(id)) return false;
+  present.unset(id);
+  counts.update(id, -1);
+  size--;
+  return true;
+}
+function get(id) {                       // ask the bit, not the value: 0 is a real value
+  checkId(id);
+  return present.test(id) ? valueOf[id] : undefined;
+}
+const found = (id) => (id === -1 ? undefined : id);
+function successor(id) { checkId(id); return found(present.nextSet(id + 1)); }   // smallest id above
+function predecessor(id) { checkId(id); return found(present.prevSet(id - 1)); } // largest id below
+function range(lo, hi) {                 // the stored ids in [lo, hi], ascending
+  checkId(lo);
+  checkId(hi);
+  if (lo > hi) throw new RangeError('lo must be <= hi');
+  const out = [];
+  for (let id = present.nextSet(lo); id !== -1 && id <= hi; id = present.nextSet(id + 1)) out.push(id);
+  return out;
+}
+function rank(id) { checkId(id); return counts.prefix(id - 1); }                 // stored ids below
+function select(k) {                     // the k-th smallest id, from 0
+  if (!Number.isInteger(k) || k < 0) throw new RangeError('k must be an integer >= 0');
+  return k < size ? counts.search(k + 1) : undefined;
+}
+
+// --- demo ---
+for (const id of [500, 0, 999, 40, 41]) put(id, id * 10);
+
+console.log(successor(41), predecessor(40)); // 500 0
+console.log(successor(999), predecessor(0)); // undefined undefined
+console.log(get(0), get(1));             // 0 undefined
+console.log(rank(500), select(3));       // 3 500
+console.log(select(5));                  // undefined
+console.log(range(1, 500).join(','));    // 40,41,500
+console.log(put(40, 7), get(40), size);  // false 7 5
+console.log(remove(500), successor(41), rank(999)); // true 999 3
+try { put(1000, 1); } catch (e) { console.log(e.message); } // id out of range
+console.log(present.prevSet(RANGE));     // -1  (999 is stored: a bad bound reads as "none")
+
+for (let id = present.nextSet(0); id !== -1; id = present.nextSet(id + 1)) {
+  if (valueOf[id] < 100) remove(id);     // removing while walking is allowed
+}
+console.log(range(0, 999).join(','), size); // 41,999 2
+console.log(present.popcount(), counts.prefix(RANGE - 1), size); // 2 2 2
+```
+
+**Rules (fail closed).**
+
+- Check every id at your own door. `BitSet` queries never throw: a bad bound
+  returns -1, which reads as "no such id". `prevSet(RANGE)` is -1 even when
+  `RANGE - 1` is stored, and `nextSet(2.5)` is -1 even when 3 is stored.
+- Id 0 is falsy. Compare a result with -1 (or `undefined`), never write
+  `if (id)`.
+- Presence is the bit, not the value. 0 is a real value, and the old value of a
+  removed id stays in the array.
+- `nextSet(from)` includes `from`, so the successor is `nextSet(id + 1)`. At the
+  last id that asks for `RANGE`, and -1 is then the right answer.
+- `BitSet.size` is a full count, O(words). Keep your own counter.
+- `Fenwick.search` past the total returns the length, not `undefined`: guard it
+  with `k < size`.
+- A put on a stored id must not add to the counts again. A remove of an absent
+  id must not subtract.
+- All checks come before the first write, so a refused call changes none of the
+  three stores.
+- Outside `put` and `remove` the three stores are read-only. A direct write
+  leaves the others behind.
+- `RANGE` is at most 2^25 (33,554,432), the `BitSet` limit.
+
+**Walking.** You may remove ids while you walk with `nextSet`. A change ahead of
+the cursor is seen, a change behind it is not, and nothing throws. The trees'
+iterators throw on the next step after a write. This has two sides: the walk is
+convenient, and it gives no warning about a change made elsewhere.
+
+**Cost.** `put` and `remove` are O(log RANGE) because of the counts, and so are
+`rank` and `select`. `get`, `successor` and `predecessor` are worst-case O(1).
+`range` takes one `nextSet` step per id it returns, plus one.
+
+**If you do not need `rank` or `select`,** drop these: the `Fenwick` import, the
+`const counts` line, the two `counts.update` lines, the functions `rank` and
+`select`, and their uses in the demo lines (keep the `remove(500)` call: the walk
+after it expects that id gone). `put` and `remove` are then O(1) instead of
+O(log RANGE).
+
+**Memory, by arithmetic.** Cost follows `RANGE`, not the number of stored ids.
+Per id of the range: 8.00 B of values + 8.00 B of counts + about 0.13 B of bits
+= 16.13 B, or 8.13 B without counts. `SortedArray` takes 16 B per entry of
+capacity. So without counts, `SortedArray` is smaller below about `RANGE / 2`
+entries. With counts, `SortedArray` is never larger, even with every id stored.
+The reason to pick the recipe is then that a new id costs no O(n) shift, not
+memory.
+
+**Reach for it when** keys are integer ids in a known range, most of the range
+is in use or memory for the whole range is acceptable, and you read by order.
+
+**Avoid it when:**
+
+- The range is unknown, or much larger than the data -- use a tree or
+  `SortedArray`.
+- Keys are not integers: fractions, negative keys, timestamps, large sparse
+  keys -- use a tree or `SortedArray`.
+- You only need exact lookup -- use `@zakkster/lite-o1` `SparseSet` or
+  `CuckooMap`.
+- The set never changes and only rank / select matter -- use
+  `@zakkster/lite-o1` `RankSelect`.
+- You have 1,024 ids or fewer, no values and no need for `rank` / `select` --
+  use `FastBit1024` from `@zakkster/lite-fastbit32`.
+
+---
+
 ## Family boundary (where NOT to reach for lite-logn)
 
 - **Bounded-integer priorities** -> `@zakkster/lite-o1` `BucketQueue` (Dial,
@@ -1412,6 +1564,9 @@ time that can be renewed.
 - **Caching / eviction** -> `@zakkster/lite-lru`. It uses ordering internally but
   is a cache, not an ordered-collection library. For ORDERED keys that expire,
   see "Recipe: expiry (TTL)" above.
+- **Ordered integer ids `0 .. N-1`** -> `@zakkster/lite-o1` `BitSet` finds the
+  next and previous stored id with no tree; see "Recipe: integer ids in a known
+  range" above.
 
 ---
 

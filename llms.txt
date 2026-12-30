@@ -421,7 +421,8 @@ The roster (one member per session, each landing append-only):
   (the frozen 0.958 floor; slope band [55.16, 128.71] = median-of-15 warm fits 91.936 ns/level x [0.6, 1.4]), with an O(component) adjacency-DFS foil OFF-line. EXPECTED: the witness prints the MAX single link +
   cut as a disclosure, never gated. S7: the double-returning folds (`subtreeAggregate` / `componentAggregate` /
   `at`) box <= 1 HeapNumber per call when NOT inlined; the k=0 ops (link / cut / connected / componentSize /
-  subtreeSize / hasEdge / setValue int) never box. Fail closed: `link` throws (no-op) on a bad id, a self-link,
+  subtreeSize / hasEdge / setValue int) never box. The `gcd` fold is the exception: see the
+  zero-allocation rule near the end. Fail closed: `link` throws (no-op) on a bad id, a self-link,
   or a CYCLE-creating link; `cut` / `subtreeAggregate` / `subtreeSize` throw on a `(u, v)` / `(v, p)` that is not
   an edge; `setValue` throws on a bad id, a non-finite value, (gcd) a negative / non-integer, or (sum) an
   over-bound magnitude; `capacity` an integer in [1, ETT_MAX_CAPACITY] (2^28). NO path fold and NO evert
@@ -523,7 +524,8 @@ The roster (one member per session, each landing append-only):
     kind bounds |value| <= MAX_VALUE / (2 * length) at the door (S1; the factor 2 because
     MAX_VALUE / length rounds up for many lengths), so a full-range fold never overflows.
   - `setFrom(src, i)` -> this. Leaf i := src[i] (src a `Float64Array`, read INSIDE --
-    the 0-box sibling of `update`, F11 / S6); same finite / gcd-domain / S1 doors.
+    the 0-box sibling of `update`, F11 / S6; `gcd` fold: see the zero-allocation rule near the end);
+    same finite / gcd-domain / S1 doors.
   - `at(i)` -> number. The single leaf value. O(1). Out-of-range i throws.
   - `length` / `kind` getters; `clear()` -> this (reset to identity, keep
     capacity); `forEach(fn)` visits (value, index, tree) in ascending leaf order.
@@ -1027,7 +1029,8 @@ The roster (one member per session, each landing append-only):
   - `componentSize(v)` -> number. The vertex count of v's component. Expected O(log n), NON-mutating, 0 B/op.
     A bad id throws.
   - `subtreeAggregate(v, p)` -> number. The fold over v's side of edge (v, p) (the subtree hanging off v when
-    (v, p) is cut). The gated witness op. Expected O(log n), NON-mutating, <= 1 S7 box when not inlined. Throws
+    (v, p) is cut). The gated witness op. Expected O(log n), NON-mutating, <= 1 S7 box when not
+    inlined (`gcd` fold: see the zero-allocation rule near the end). Throws
     on a bad id or a `(v, p)` that is NOT an edge.
   - `subtreeSize(v, p)` -> number. The vertex count on v's side of edge (v, p). Expected O(log n), NON-mutating,
     0 B/op. Throws on a bad id or a non-edge.
@@ -1052,6 +1055,10 @@ ships.
 - typeof-guard FIRST, before any coercion, at the door of every mutating op.
 - Zero allocation on every steady-state hot path (0 B/op), proven by
   `node --expose-gc test/torture.mjs`.
+  A call V8 does not inline may still box a fractional / large double argument or return (one HeapNumber each);
+  the only zero-box siblings are `Fenwick.setFrom`, `Fenwick.searchFrom`, `SegmentTree.setFrom` and
+  `WaveletTree.quantileInto`. The `gcd` fold also calls a helper at each step (in `SegmentTree.setFrom` too;
+  only the `query` of `SegmentTree` does not), which may box large values where V8 does not inline it.
 - `npm run bench:disclose` (repo-only, not in verify, not shipped) prints a REPORTED random-access
   curve, 2^14 -> 1e7, for 8 op-rows beyond their gated witness windows; see README "Beyond the gated window".
 

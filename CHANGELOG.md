@@ -12,14 +12,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   expiry time over the same rows. A row is expired when `expiry <= now`. A put of a new key on a full
   store sweeps first. A put on an expired key counts as a new row. No class has a TTL option, and the
   library's code did not change.
+- GUIDE: new recipe "integer ids in a known range": an ordered map over the ids `0 .. RANGE - 1` from a lite-o1
+  `BitSet`, a `Float64Array` of values and a `Fenwick` of counts for `rank` / `select`. The `Fenwick` can be
+  dropped when they are not needed. Memory follows the range, not the number of stored ids. The library's code
+  did not change.
+- README and `llms.txt`: corrected the zero-box wording. Only `Fenwick.setFrom`, `Fenwick.searchFrom`,
+  `SegmentTree.setFrom` and `WaveletTree.quantileInto` pass a double through a caller-owned `Float64Array`.
+  A call that V8 does not inline may box a fractional / large argument or return in other ops, and the
+  helper of the `gcd` fold may box large values at each step. The allocation table now says what its `0 B/op`
+  counts.
 
 ### Testing
 
-- New `test/GuideRecipes.test.mjs` (13 tests). It runs the code of both GUIDE recipes as printed and
-  compares every output with its comment. It also compares both recipes with a plain `Map` in seeded
-  runs, and checks that a refused call changes nothing. Seventeen broken copies of the code must fail.
+- New `test/GuideRecipes.test.mjs` (22 tests). It runs the code of the three GUIDE recipes as printed and
+  compares every output with its comment. It also compares each recipe with a plain model in seeded
+  runs, and checks that a refused call changes nothing. Thirty-one broken copies of the code must fail.
+- New `test/DocTruthZeroBox.test.mjs` (2 tests). It checks that the zero-box methods named in the README
+  and `llms.txt` are the ones `LogN.d.ts` declares with a `Float64Array` parameter.
 - `@zakkster/lite-o1` 1.14.1 is a new devDependency, pinned exactly: the dual-index recipe imports
-  `CuckooMap` from it. The package still has no `dependencies`.
+  `CuckooMap` from it, and the integer-id recipe imports `BitSet`. The package still has no `dependencies`.
 
 ## [1.6.6] - 2026-12-28
 

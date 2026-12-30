@@ -1711,6 +1711,7 @@ projections for lite-logn's tuned code, not measurements of it.
 | C5 | Dual-index recipe in GUIDE.md: a lite-o1 / lite-lru hash for point access + a `SortedArray` (later `BPlusTree`) side index for range / successor access | none (docs) | tiny |
 | C6 | `benchmark/Dimensions.mjs:84,262,276,290,304`: `t * 1103515245` -> `Math.imul(t, 1103515245)` (double-precision LCG, period ~10 k) | none -- LANDED 1.5.3; re-run done 2026-12-06 (LEDGER #40) | tiny |
 | C7 | Expiry (TTL) recipe in GUIDE.md: a `Treap` by key + a `BinaryHeap` by expiry time over the same rows; both recipes run as printed in `test/GuideRecipes.test.mjs` | none (docs + tests) | tiny |
+| C8 | Integer-id recipe in GUIDE.md: lite-o1 `BitSet` + a `Float64Array` of values + a `Fenwick` of counts over the ids 0 .. RANGE - 1; runs as printed in `test/GuideRecipes.test.mjs` | none (docs + tests) | tiny |
 
 ### Order (recommended)
 

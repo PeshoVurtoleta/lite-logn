@@ -1,20 +1,22 @@
-// GuideRecipes.test.mjs -- DETERMINISTIC gate for the two recipes in GUIDE.md ("Recipe: dual index" and
-// "Recipe: expiry (TTL)"). Gated: (1) each js block runs AS PRINTED and prints exactly what its comments say;
-// (2) the expiry recipe, evaluated in process, matches a plain Map model written from the recipe's RULES, plus
-// named rows, refused inputs and text mutants; (3) the dual-index recipe stays in step with a Map. No timing,
-// no allocation claim. Paths come from this file's URL, never from cwd.
+// GuideRecipes.test.mjs -- DETERMINISTIC gate for the three recipes in GUIDE.md ("Recipe: dual index",
+// "Recipe: expiry (TTL)" and "Recipe: integer ids in a known range"). Gated: (1) each js block runs AS PRINTED
+// and prints exactly what its comments say; (2) the expiry recipe, evaluated in process, matches a plain Map
+// model written from the recipe's RULES, plus named rows, refused inputs and text mutants; (3) the dual-index
+// recipe stays in step with a Map; (4) the integer-ids recipe matches a sorted-array model, plus rows, its
+// drop-rank-and-select variant, its memory figures and text mutants. No timing, no allocation claim. Paths come
+// from this file's URL, never from cwd.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CuckooMap } from '@zakkster/lite-o1';
-import { BinaryHeap, Treap, SortedArray } from '../LogN.js';
+import { BitSet, CuckooMap } from '@zakkster/lite-o1';
+import { BinaryHeap, Treap, SortedArray, Fenwick } from '../LogN.js';
 
 const PKG = fileURLToPath(new URL('../', import.meta.url));
 
 // ---- extraction ------------------------------------------------------------------------------------
-// The two recipe sections of GUIDE.md, each with its single js block (exact bytes, newline-terminated).
+// The three recipe sections of GUIDE.md, each with its single js block (exact bytes, newline-terminated).
 function recipeBlocks(md) {
     const found = [];
     let section = null, fence = false, block = null;
@@ -32,15 +34,20 @@ function recipeBlocks(md) {
             if (section) found.push(section);
         } else if (block) block.push(l);
     }
-    assert.equal(found.length, 2, 'GUIDE.md has exactly two "## Recipe:" headings');
-    return ['## Recipe: dual index', '## Recipe: expiry (TTL)'].map((prefix) => {
+    assert.equal(found.length, 3, 'GUIDE.md has exactly three "## Recipe:" headings');
+    const titles = ['## Recipe: dual index', '## Recipe: expiry (TTL)', '## Recipe: integer ids in a known range'];
+    return titles.map((prefix) => {
         const hit = found.filter((s) => s.title.startsWith(prefix));
         assert.equal(hit.length, 1, 'one section titled ' + prefix);
         assert.equal(hit[0].blocks.length, 1, 'exactly one js block under ' + prefix);
         return hit[0].blocks[0];
     });
 }
-const [DUAL, EXPIRY] = recipeBlocks(readFileSync(PKG + 'GUIDE.md', 'utf8'));
+const GUIDE = readFileSync(PKG + 'GUIDE.md', 'utf8');
+const [DUAL, EXPIRY, IDS] = recipeBlocks(GUIDE);
+// The whole text of the integer-ids section, up to the next "## " heading.
+const IDS_AT = GUIDE.indexOf('## Recipe: integer ids in a known range -- ');
+const IDS_TEXT = GUIDE.slice(IDS_AT, GUIDE.indexOf('\n## ', IDS_AT + 3));
 
 function replaceOnce(text, find, put) {
     assert.equal(text.split(find).length - 1, 1, 'exactly one match of ' + JSON.stringify(find));
@@ -78,7 +85,7 @@ function compare(block, stdout) {
     return want.length;
 }
 
-for (const [name, block, count] of [['dual index', DUAL, 10], ['expiry', EXPIRY, 12]]) {
+for (const [name, block, count] of [['dual index', DUAL, 10], ['expiry', EXPIRY, 12], ['integer ids', IDS, 12]]) {
     test(name + ': the printed block prints what its comments say (control: every comment)', () => {
         const stdout = runBlock(block);
         assert.equal(compare(block, stdout), count);
@@ -352,12 +359,12 @@ function dump(o) {
 }
 const snapshot = (s) => ({ tree: dump(s.tree), heap: dump(s.heap), free: dump(s.free), freeCount: s.freeCount,
     keyOf: dump(s.keyOf), valueOf: dump(s.valueOf) });
-function refused(s, fn, args, name, message) {
-    const before = snapshot(s), what = fn + '(' + args.map(String).join(', ') + ')';
+function refused(s, fn, args, name, message, snap = snapshot) {
+    const before = snap(s), what = fn + '(' + args.map(String).join(', ') + ')';
     let err;
     try { s[fn](...args); } catch (e) { err = e; }
     assert.ok(err, what + ' is refused');
-    assert.deepStrictEqual(snapshot(s), before, what + ' changes nothing');
+    assert.deepStrictEqual(snap(s), before, what + ' changes nothing');
     assert.equal(err.name, name, what);
     assert.equal(err.message, message, what);
 }
@@ -435,9 +442,9 @@ const CHECKS = [['model run', checkModel], ['row boundary', rowBoundary], ['row 
     ['row reuse/full', rowReuse], ['row refused', rowRefused]];
 
 // The first check that fails by assertion or step cap, with how; null when every check passes.
-function killer(block) {
-    compile(block);                                  // a SyntaxError escapes here: never a kill
-    for (const [name, check] of CHECKS) {
+function killer(block, checks = CHECKS, build = compile) {
+    build(block);                                    // a SyntaxError escapes here: never a kill
+    for (const [name, check] of checks) {
         try { check(block); } catch (e) {
             if (e instanceof assert.AssertionError) return name + ' (AssertionError: ' + e.message.split('\n')[0] + ')';
             if (/\[step cap\]/.test(e.message)) return name + ' ([step cap])';
@@ -549,4 +556,313 @@ test('dual index mutants: each is killed by the same check', () => {
         compileDual(mutated);                        // a SyntaxError escapes here: never a kill
         assert.throws(() => checkDual(mutated), assert.AssertionError, name);
     }
+});
+
+// ---- integer ids: in-process evaluation -----------------------------------------------------------
+// Compiles the definitions of the block at another RANGE; counts = false is the text with rank / select dropped.
+function compileIds(block, range, counts = true) {
+    const lines = block.split('\n');
+    assert.equal(lines.filter((l) => l === '// --- demo ---').length, 1, 'one demo marker line');
+    const defs = lines.slice(0, lines.indexOf('// --- demo ---')).filter((l) => !/^import\s/.test(l));
+    const names = ['put', 'remove', 'get', 'successor', 'predecessor', 'range', 'present', 'valueOf',
+        ...(counts ? ['rank', 'select', 'counts'] : [])];
+    const text = replaceOnce(defs.join('\n'), 'const RANGE = 1000;', 'const RANGE = ' + range + ';');
+    const body = '"use strict";\n' + text + '\nreturn { ' + names.join(', ') + ', get size() { return size; } };';
+    return new Function('BitSet', 'Fenwick', body)(BitSet, Fenwick);
+}
+// First index of a sorted array whose value is >= x.
+function lowerBound(a, x) {
+    let lo = 0, hi = a.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (a[mid] < x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+const ID_EDGES = [0, 32, 64, 1024, 2048, 32768, 65536, 1048576];
+const ID_OFFSETS = [-33, -32, -31, -2, -1, 0, 1, 2, 31, 32, 33];
+const ID_COUNTERS = ['added', 'updated', 'removeHit', 'removeMiss', 'valueZero', 'idZero', 'lastId', 'selectPast',
+    'emptied'];
+
+// Oracle: a sorted array of ids, a Map id -> value, and the last value written per id (it stays after a remove).
+function modelIds(block, range, counts = true) {
+    const s = compileIds(block, range, counts);
+    const keys = [], map = new Map(), written = new Float64Array(range);
+    const seen = Object.fromEntries(ID_COUNTERS.map((c) => [c, 0]));
+    const ops = lcg(0x1D5 + range), idRng = lcg(0xF00D + range), valueRng = lcg(0xD1CE + range);
+    const pool = [...new Set([...ID_EDGES, range].flatMap((e) => ID_OFFSETS.map((o) => e + o)))]
+        .filter((id) => id >= 0 && id < range);
+    const pick = () => (idRng(4) === 0 ? idRng(range) : pool[idRng(pool.length)]);
+    const walk = () => {
+        const ids = [];
+        for (let id = s.present.nextSet(0); id !== -1; id = s.present.nextSet(id + 1)) ids.push(id);
+        return ids;
+    };
+    function full(at) {
+        assert.deepStrictEqual(walk(), keys, at + ': bit walk');
+        assert.equal(s.present.popcount(), keys.length, at + ': popcount');
+        let bad = 0;
+        for (let i = 0; i < range; i++) if (s.valueOf[i] !== written[i]) bad++;
+        assert.equal(bad, 0, at + ': value column');
+        if (counts) {
+            s.counts.forEach((v, i) => { if (v !== (map.has(i) ? 1 : 0)) bad++; });
+            assert.equal(bad, 0, at + ': counts column');
+        }
+    }
+    function step(putPercent, n, at) {
+        const id = pick();
+        if (id === 0) seen.idZero++;
+        if (id === range - 1) seen.lastId++;
+        if (ops(100) < putPercent) {
+            const v = valueRng(5) === 0 ? 0 : (valueRng(2001) - 1000) / 7;
+            const added = !map.has(id);
+            seen[added ? 'added' : 'updated']++;
+            if (v === 0) seen.valueZero++;
+            assert.equal(s.put(id, v), added, at + ': put');
+            if (added) keys.splice(lowerBound(keys, id), 0, id);
+            map.set(id, v);
+            written[id] = v;
+        } else {
+            const had = map.delete(id);
+            seen[had ? 'removeHit' : 'removeMiss']++;
+            assert.equal(s.remove(id), had, at + ': remove');
+            if (had) {
+                keys.splice(lowerBound(keys, id), 1);
+                if (keys.length === 0) seen.emptied++;
+            }
+        }
+        assert.equal(s.size, keys.length, at + ': size');
+        const q = pick(), below = lowerBound(keys, q);
+        assert.equal(s.get(q), map.get(q), at + ': get ' + q);
+        assert.equal(s.successor(q), keys[lowerBound(keys, q + 1)], at + ': successor ' + q);
+        assert.equal(s.predecessor(q), keys[below - 1], at + ': predecessor ' + q);
+        if (counts) {
+            assert.equal(s.counts.prefix(range - 1), keys.length, at + ': count total');
+            assert.equal(s.rank(q), below, at + ': rank ' + q);
+            for (let k = 0; k <= keys.length + 1; k++) assert.equal(s.select(k), keys[k], at + ': select ' + k);
+            seen.selectPast++;
+        }
+        if (n % 8 === 0) {
+            const a = pick(), lo = Math.min(a, q), hi = Math.max(a, q);
+            assert.deepStrictEqual(s.range(lo, hi), keys.slice(lowerBound(keys, lo), lowerBound(keys, hi + 1)),
+                at + ': range ' + lo + ' ' + hi);
+        }
+    }
+    for (let cycle = 0; cycle < 4; cycle++) {
+        for (let n = 0; n < 600; n++) {
+            const at = 'range ' + range + ' cycle ' + cycle + ' step ' + n;
+            step(n < 300 ? 75 : 20, n, at);
+            if (n === 299) full(at + ' peak');
+        }
+        const visited = [], want = keys.slice();
+        for (let id = s.present.nextSet(0); id !== -1; id = s.present.nextSet(id + 1)) {
+            visited.push(id);
+            assert.equal(s.remove(id), true, 'range ' + range + ': remove in the walk');
+        }
+        assert.deepStrictEqual(visited, want, 'range ' + range + ': the walk visits every id');
+        keys.length = 0;
+        map.clear();
+        if (want.length > 0) seen.emptied++;
+        assert.equal(s.size, 0, 'range ' + range + ': size after the walk');
+    }
+    full('range ' + range + ' after the last walk');
+    return seen;
+}
+const ID_SIZES = [1, 31, 32, 33, 1024, 1025, 32768, 32769, 1048577];
+
+test('integer ids: seeded model run at the summary-level edges of BitSet', (t) => {
+    for (const range of ID_SIZES) {
+        const t0 = performance.now();
+        const seen = modelIds(IDS, range);
+        t.diagnostic('RANGE ' + range + ' ' + Math.round(performance.now() - t0) + ' ms ' + JSON.stringify(seen));
+        for (const c of ID_COUNTERS) assert.ok(seen[c] > 0, 'RANGE ' + range + ': ' + c + ' reached');
+    }
+});
+
+// ---- integer ids: named rows -----------------------------------------------------------------------
+function rowIds(block) {
+    const s = compileIds(block, 40);
+    assert.equal(s.put(0, 0), true);
+    assert.equal(s.get(0), 0, 'value 0 is stored');
+    assert.equal(s.put(-0, 5), false, '-0 is id 0');
+    assert.equal(s.get(-0), 5);
+    assert.equal(s.put(39, 1), true);
+    assert.equal(s.put(39, 0), false, 'put twice');
+    assert.equal(s.get(39), 0);
+    assert.equal(s.size, 2);
+    assert.equal(s.successor(0), 39);
+    assert.equal(s.successor(39), undefined);
+    assert.equal(s.predecessor(39), 0);
+    assert.equal(s.predecessor(0), undefined);
+    assert.deepStrictEqual(s.range(-0, 39), [0, 39]);
+    assert.equal(s.rank(39), 1);
+    assert.equal(s.select(0), 0);
+    assert.equal(s.select(1), 39);
+    assert.equal(s.select(s.size), undefined, 'select past the end');
+    assert.equal(s.remove(39), true);
+    assert.equal(s.remove(39), false, 'remove twice');
+    assert.equal(s.get(39), undefined, 'a removed id is absent though its value stays');
+    assert.equal(s.counts.prefix(39), 1);
+    assert.equal(s.put(39, 2), true, 'put after remove');
+    assert.equal(s.get(39), 2);
+    assert.equal(s.remove(-0), true);
+    assert.equal(s.get(0), undefined);
+    assert.equal(s.select(0), 39);
+    assert.equal(s.size, 1);
+}
+test('integer ids rows: ids 0, -0 and RANGE - 1; put and remove twice; a bad raw bound reads as none', () => {
+    rowIds(IDS);
+    const raw = new BitSet(40).set(39).set(3);
+    assert.equal(raw.prevSet(40), -1);
+    assert.equal(raw.nextSet(2.5), -1);
+});
+
+const idSnapshot = (s) => ({ present: dump(s.present), valueOf: dump(s.valueOf), counts: dump(s.counts),
+    size: s.size });
+function rowIdRefused(block, counts = true) {
+    const s = compileIds(block, 40, counts);
+    s.put(3, 30);
+    const no = (fn, args, name, message) => refused(s, fn, args, name, message, idSnapshot);
+    for (const id of [NaN, Infinity, -Infinity, 2.5, -1, 40, '3', null, undefined, 3n, Symbol()]) {
+        const calls = [['put', [id, 7]], ['remove', [id]], ['get', [id]], ['successor', [id]], ['predecessor', [id]],
+            ['range', [id, 39]], ['range', [0, id]], ...(counts ? [['rank', [id]]] : [])];
+        for (const [fn, args] of calls) no(fn, args, 'RangeError', 'id out of range');
+    }
+    for (const v of BAD) {
+        for (const id of [3, 4]) no('put', [id, v], 'TypeError', 'value must be finite');
+    }
+    if (counts) for (const k of [...BAD, -1, 2.5]) no('select', [k], 'RangeError', 'k must be an integer >= 0');
+    no('range', [5, 4], 'RangeError', 'lo must be <= hi');
+    no('range', [39, 0], 'RangeError', 'lo must be <= hi');
+}
+test('integer ids rows: every refused input leaves bits, values, counts and size unchanged', () => rowIdRefused(IDS));
+
+function rowWalk(block) {
+    const s = compileIds(block, 2100);
+    const walk = (visit) => {
+        const ids = [];
+        for (let id = s.present.nextSet(0); id !== -1; id = s.present.nextSet(id + 1)) {
+            ids.push(id);
+            visit(id);
+        }
+        return ids;
+    };
+    const edges = [0, 30, 31, 32, 33, 63, 64, 1023, 1024, 1025, 2047, 2048, 2099];
+    for (const id of edges) s.put(id, id);
+    assert.deepStrictEqual(walk((id) => assert.equal(s.remove(id), true)), edges, 'remove the current id');
+    assert.equal(s.size, 0);
+    s.put(10, 1);
+    s.put(1000, 1);
+    const seen = walk((id) => { if (id === 10) { s.put(40, 1); s.put(5, 1); } });
+    assert.deepStrictEqual(seen, [10, 40, 1000], 'an id added ahead is seen, one added behind is not');
+    assert.deepStrictEqual(s.range(0, 2099), [5, 10, 40, 1000]);
+}
+test('integer ids rows: removing and adding while walking with nextSet', () => rowWalk(IDS));
+
+test('integer ids rows: 1000 fill and empty cycles leave the three stores empty', () => {
+    const s = compileIds(IDS, 1000);
+    for (let c = 0; c < 1000; c++) {
+        const ids = [0, 1, 31, 32, 500, 999].map((id) => (id + c) % 1000);
+        for (const id of ids) assert.equal(s.put(id, c), true);
+        for (const id of ids) assert.equal(s.remove(id), true);
+    }
+    assert.equal(s.size, 0);
+    assert.equal(s.present.popcount(), 0);
+    assert.equal(s.present.firstSet(), -1);
+    assert.equal(s.counts.prefix(999), 0);
+});
+
+// The drop set the section names, for a user without rank / select: 4 lines and 2 functions.
+function dropOrderStatistics(block) {
+    const kept = [];
+    let lines = 0, functions = 0, inside = false;
+    for (const l of block.split('\n')) {
+        if (inside) { inside = l !== '}'; continue; }
+        if (/^function (rank|select)\(/.test(l)) { functions++; inside = !/\}\s*(\/\/.*)?$/.test(l); continue; }
+        if (/^import .*\bFenwick\b|^const counts |^\s*counts\.update\(/.test(l)) { lines++; continue; }
+        kept.push(l);
+    }
+    assert.equal(lines, 4, 'four lines dropped');
+    assert.equal(functions, 2, 'two functions dropped');
+    return kept.join('\n');
+}
+test('integer ids: with rank and select dropped as the section says, the rest still matches the model', () => {
+    const dropped = dropOrderStatistics(IDS);
+    assert.doesNotMatch(dropped.slice(0, dropped.indexOf('// --- demo ---')), /\b(Fenwick|counts|rank|select)\b/);
+    for (const range of [33, 1025, 32769]) modelIds(dropped, range, false);
+    rowIdRefused(dropped, false);
+    // The demo without its uses of rank, select and counts still prints what its comments say.
+    const demo = [
+        ['console.log(rank(500), select(3));       // 3 500\n', ''],
+        ['console.log(select(5));                  // undefined\n', ''],
+        ['successor(41), rank(999)); // true 999 3', 'successor(41)); // true 999'],
+        ['counts.prefix(RANGE - 1), size); // 2 2 2', 'size); // 2 2'],
+    ].reduce((text, [find, put]) => replaceOnce(text, find, put), dropped);
+    assert.doesNotMatch(demo.replace(/\/\/.*/g, ''), /\b(Fenwick|counts|rank|select)\b/);
+    assert.equal(compare(demo, runBlock(demo)), 10);
+    const noRemove = replaceOnce(demo, 'console.log(remove(500), successor(41)); // true 999\n', '');
+    assert.throws(() => compare(noRemove, runBlock(noRemove)), assert.AssertionError, 'the remove(500) call matters');
+});
+
+// ---- integer ids: memory -----------------------------------------------------------------------------
+const bytes = (o) => (ArrayBuffer.isView(o) ? o.byteLength
+    : Object.values(o).filter(ArrayBuffer.isView).reduce((sum, a) => sum + a.byteLength, 0));
+
+test('integer ids: the memory figures of the section, from the real typed arrays', () => {
+    // By hand: BitSet words 4 * (32 + 1 + 1 + 1) and 4 * (32768 + 1024 + 32 + 1); values 8 * RANGE; Fenwick
+    // 8 * (RANGE + 1) plus two 2-slot scratch arrays (32 B).
+    for (const [range, bits, values, tree] of [[1000, 140, 8000, 8040], [2 ** 20, 135300, 8388608, 8388648]]) {
+        const s = compileIds(IDS, range);
+        assert.deepStrictEqual([bytes(s.present), bytes(s.valueOf), bytes(s.counts)], [bits, values, tree]);
+        const full = bits + values + tree, lean = bits + values;
+        assert.ok(bytes(new SortedArray(range)) < full, 'SortedArray at RANGE is below the full recipe');
+        assert.ok(bytes(new SortedArray(range / 2)) < lean, 'SortedArray at RANGE / 2 is below it without counts');
+        assert.ok(lean < bytes(new SortedArray(Math.floor(0.52 * range))), 'and above it at 0.52 * RANGE');
+        if (range !== 2 ** 20) continue;
+        const figures = [['bits', bits], ['values', values], ['counts', tree], ['all', full], ['no counts', lean]];
+        for (const [name, n] of figures) {
+            assert.ok(IDS_TEXT.includes((n / range).toFixed(2) + ' B'), name + ': ' + (n / range).toFixed(2) + ' B');
+        }
+    }
+});
+
+// ---- integer ids: mutants ----------------------------------------------------------------------------
+const ID_MUTANTS = [
+    ['successor without checkId', 'function successor(id) { checkId(id); ', 'function successor(id) { '],
+    ['range without checkId(hi)', '  checkId(hi);\n', ''],
+    ['found by truthiness', '(id === -1 ? undefined : id)', '(id > 0 ? id : undefined)'],
+    ['range stops at id 0', 'id !== -1 && id <= hi', 'id > 0 && id <= hi'],
+    ['get by truthiness', 'present.test(id) ? valueOf[id] : undefined', 'valueOf[id] || undefined'],
+    ['get reads the value only', 'present.test(id) ? valueOf[id] : undefined', 'valueOf[id]'],
+    ['successor includes its own id', 'found(present.nextSet(id + 1))', 'found(present.nextSet(id))'],
+    ['remove keeps size', '  size--;\n', ''],
+    ['select without the k < size guard', 'return k < size ? counts.search(k + 1) : undefined;',
+        'return counts.search(k + 1);'],
+    ['put on a stored id counts again', 'if (present.test(id)) return false;',
+        'if (present.test(id)) { counts.update(id, 1); return false; }'],
+    ['remove of an absent id subtracts', 'if (!present.test(id)) return false;',
+        'if (!present.test(id)) { counts.update(id, -1); return false; }'],
+    ['value written before the value check',
+        '  if (!Number.isFinite(value)) throw new TypeError(\'value must be finite\');\n  valueOf[id] = value;\n',
+        '  valueOf[id] = value;\n  if (!Number.isFinite(value)) throw new TypeError(\'value must be finite\');\n'],
+    ['value written before checkId',
+        '  checkId(id);\n  if (!Number.isFinite(value)) throw new TypeError(\'value must be finite\');\n' +
+        '  valueOf[id] = value;\n',
+        '  if (!Number.isFinite(value)) throw new TypeError(\'value must be finite\');\n  valueOf[id] = value;\n' +
+        '  checkId(id);\n'],
+    ['rank counts its own id', 'prefix(id - 1)', 'prefix(id)'],
+];
+const ID_CHECKS = [['model 33', (b) => modelIds(b, 33)], ['model 1025', (b) => modelIds(b, 1025)],
+    ['row ids', rowIds], ['row refused', (b) => rowIdRefused(b)]];
+
+test('integer ids mutants: each is killed; the unmutated text passes the same checks', (t) => {
+    for (const [name, check] of ID_CHECKS) assert.doesNotThrow(() => check(IDS), name);
+    assert.equal(ID_MUTANTS.length, 14);
+    const survivors = [];
+    for (const [name, find, put] of ID_MUTANTS) {
+        const how = killer(replaceOnce(IDS, find, put), ID_CHECKS, (b) => compileIds(b, 40));
+        t.diagnostic(name + ' -> ' + how);
+        if (how === null || !how.includes('AssertionError')) survivors.push(name);
+    }
+    assert.deepStrictEqual(survivors, []);
 });
