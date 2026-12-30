@@ -23,6 +23,10 @@
  * do not grow across fill/clear cycles for any member, and asserts the SkipList's
  * private free-list conservation invariant (activeSlots + freeListLength ===
  * capacity) after every soak cycle.
+ * BPlusTree has its own arrayBuffers soak and two more parts, after all timed windows:
+ * phase 2d proves that its three loads reach the splits, shares, fuses and edge rules
+ * they are there for, and phase 2e proves that 20,000 refused calls leave a full tree
+ * as it was.
  * Never widen a budget to make this pass -- a budget that moves is not a gate.
  *
  * ENTRY CONTRACT: --expose-gc is mandatory (the GC gate is meaningless without
@@ -83,6 +87,66 @@ async function pinnedBootstrap() {
 // so it never defeats finalization -- the held-value contract (torture-harness).
 function noopRelease() {}
 
+// BPlusTree: the shapes its loads must reach, read from the tree's columns by the structure walker
+// (test/tools/BPlusTreeWalk.mjs). Each returns '' or the first number that is off, so a class without
+// one of the edge rules is reported by the numbers and not by a slower lane.
+const BP_N = 4096;                      // distinct keys of a SAW or EDGE cycle
+
+// EDGE: set falling, delete rising. The prepend rule keeps every leaf full; the lazy front delete
+// empties the first leaf and touches no other, so the leaf count follows the entries exactly.
+function bpEdgeNumbers(Tree, walk) {
+    const t = new Tree(BP_N);
+    for (let key = BP_N - 1; key >= 0; key--) t.set(key, key);
+    let w = walk(t);
+    if (w.leaves !== 256 || w.lens.some((n) => n !== 16)) return 'EDGE fill: ' + w.leaves + ' leaves, want 256 of 16';
+    for (let k = 1; k <= BP_N; k++) {
+        t.delete(k - 1);
+        w = walk(t);
+        const want = Math.max(1, Math.ceil((BP_N - k) / 16));
+        if (w.leaves !== want) return 'EDGE drain: ' + w.leaves + ' leaves after ' + k + ' deletes, want ' + want;
+    }
+    return t._height === 0 ? '' : 'EDGE drain: height ' + t._height + ' on the empty tree';
+}
+
+// EXP: set t + 0.5, delete t - 1024 + 0.5. 1024 entries in full leaves, but for the first and the last.
+function bpExpNumbers(Tree, walk) {
+    const t = new Tree(1025);
+    for (let i = 0; i < 6000; i++) {
+        t.set(i + 0.5, i);
+        t.delete(i - 1023.5);
+        if (i < 1023) continue;
+        const leaves = walk(t).leaves, want = (i + 1) % 16 === 0 ? 64 : 65;
+        if (leaves !== want) return 'EXP: ' + leaves + ' leaves after the delete at t = ' + i + ', want ' + want;
+    }
+    return '';
+}
+
+// SAW: hashed set, other hashed delete. A share leaves the leaf count as it is and changes two lengths.
+function bpSawNumbers(Tree, walk, seen) {
+    const t = new Tree(BP_N);
+    let made = 0, freed = 0, shares = 0, top = 0, lens = walk(t).lens;
+    for (let k = 0; k < 2 * BP_N; k++) {
+        const fill = k < BP_N;
+        if (fill) t.set((k * 2654435761) & (BP_N - 1), k);
+        else t.delete((k * 40503) & (BP_N - 1));
+        const now = walk(t).lens;
+        if (now.length > lens.length) made += now.length - lens.length;
+        else if (now.length < lens.length) freed += lens.length - now.length;
+        else if (!fill) {
+            let changed = 0;
+            for (let j = 0; j < now.length; j++) if (now[j] !== lens[j]) changed++;
+            if (changed >= 2) shares++;
+        }
+        lens = now;
+        if (t._height > top) top = t._height;
+    }
+    seen.push('SAW made=' + made + ' freed=' + freed + ' shares=' + shares + ' height=' + top + '->' + t._height);
+    if (made < 255 || freed !== made) return 'SAW: ' + made + ' leaves made, ' + freed + ' freed, want >= 255 of each';
+    if (shares < 1) return 'SAW: no share';
+    if (top < 2 || t._height !== 0) return 'SAW: height ' + top + ' at most, ' + t._height + ' at the end';
+    return t.size === 0 ? '' : 'SAW: ' + t.size + ' entries left';
+}
+
 async function main() {
     if (typeof globalThis.gc !== 'function') {
         process.stderr.write(
@@ -103,7 +167,7 @@ async function main() {
         await import('@zakkster/lite-gc-profiler');
     const { createLeakTracker } = await import('@zakkster/lite-leak');
     // >>> WIRE: the members under test.
-    const { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap } = await import('../LogN.js');
+    const { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap, BPlusTree } = await import('../LogN.js');
 
     // Minor-GC (scavenge) counter for the G9 gate: transient boxes are young and
     // scavenged, so a scavenge delta is the instrument that sees them (measureAllocs
@@ -389,6 +453,14 @@ async function main() {
             quad.pop();
             quad.remove(5);
             tracker.track(quad, noopRelease, 20 * CYCLES + i, { audit: true });
+            // A fresh BPlusTree per cycle: 40 falling sets (every new first leaf is a prepend), then a
+            // rising drain from the front (leaves freed, the root comes down). Same held-value contract:
+            // a BPlusTree owns only its typed-array columns and free lists of row INDICES, so the no-op
+            // cleanup never defeats finalization.
+            const bpt = new BPlusTree(64);
+            for (let k = 40; k > 0; k--) bpt.set(k, (k * 2654435761) & 0xffff);
+            for (let k = 1; k <= 36; k++) bpt.delete(k);
+            tracker.track(bpt, noopRelease, 21 * CYCLES + i, { audit: true });
         }
         return tracker.size();
     }
@@ -1315,6 +1387,70 @@ async function main() {
         qtk = (qtk + 1) | 0;
     };
 
+    // BPlusTree: one full tree of dense integer keys for the reads and the size-preserving writes, and
+    // one tree per load. A load step is ONE op, a set or a delete, on its own counter:
+    //   SAW   set in hashed order, delete in another hashed order: split, share, fuse, root up and down.
+    //   EDGE  set falling, delete rising: prepend, lazy front delete, the first leaf freed.
+    //   EXP   set t + 0.5, delete t - 1024 + 0.5, for t = 0, 1, 2 ..: append beside a thin first leaf.
+    // SAW and EDGE end each cycle of 2 x 4096 ops empty; EXP holds 1024 entries for ever.
+    const bpInst = new BPlusTree(CAP);
+    for (let i = 0; i < CAP; i++) bpInst.set(i, (i * 2654435761) & 0xffff);
+    const bpFaults = [];                          // everything BPlusTree-specific that went wrong
+    let bpk = (VERSION.length | 0), bpacc = 0, bpHits = 0;
+    const stepBpGet = () => { bpacc = (bpacc + (bpInst.get(bpk & MASK) | 0)) | 0; bpk = (bpk + 1) | 0; };
+    const stepBpSet = () => { bpInst.set(bpk & MASK, (bpk * 2654435761) & 0xffff); bpk = (bpk + 1) | 0; };
+    const stepBpDelete = () => {
+        const key = (bpk * 40503) & MASK;
+        if (bpInst.delete(key)) bpInst.set(key, bpk & 0xffff);
+        bpk = (bpk + 1) | 0;
+    };
+    const stepBpHas = () => { bpacc = (bpacc + (bpInst.has(bpk & MASK) ? 1 : 0)) | 0; bpk = (bpk + 1) | 0; };
+    const stepBpRankSelect = () => {
+        const j = bpk & MASK;
+        bpacc = (bpacc + bpInst.rank(j) + (bpInst.select(j) | 0)) | 0;
+        bpk = (bpk + 1) | 0;
+    };
+    const stepBpNeighbours = () => {
+        const j = bpk & MASK;
+        const up = bpInst.successor(j), down = bpInst.predecessor(j);
+        bpacc = (bpacc + (up === undefined ? 0 : up | 0) + (down === undefined ? 0 : down | 0)) | 0;
+        bpk = (bpk + 1) | 0;
+    };
+    // quiet misses: each answers undefined or false and never throws; an answer is counted and fails the gate.
+    const stepBpMiss = () => {
+        const far = CAP + (bpk & MASK);
+        if (bpInst.get(far) !== undefined || bpInst.has(far) || bpInst.delete(far) ||
+            bpInst.select(far) !== undefined || bpInst.select(-1) !== undefined ||
+            bpInst.successor(far) !== undefined || bpInst.predecessor(-1 - far) !== undefined) bpHits++;
+        bpk = (bpk + 1) | 0;
+    };
+    const bpSaw = new BPlusTree(CAP), bpEdge = new BPlusTree(CAP), bpExp = new BPlusTree(1025);
+    let bpSawK = 0, bpEdgeK = 0, bpExpK = 0;
+    const stepBpSaw = () => {
+        const j = bpSawK & MASK;
+        if ((bpSawK & CAP) === 0) bpSaw.set((j * 2654435761) & MASK, j);
+        else bpacc = (bpacc + (bpSaw.delete((j * 40503) & MASK) ? 1 : 0)) | 0;
+        bpSawK = (bpSawK + 1) | 0;
+    };
+    const stepBpEdge = () => {
+        const j = bpEdgeK & MASK;
+        if ((bpEdgeK & CAP) === 0) bpEdge.set(MASK - j, j);
+        else bpacc = (bpacc + (bpEdge.delete(j) ? 1 : 0)) | 0;
+        bpEdgeK = (bpEdgeK + 1) | 0;
+    };
+    const stepBpExp = () => {
+        const t = bpExpK >> 1;
+        if ((bpExpK & 1) === 0) bpExp.set(t + 0.5, t);
+        else bpacc = (bpacc + (bpExp.delete(t - 1023.5) ? 1 : 0)) | 0;
+        bpExpK = (bpExpK + 1) | 0;
+    };
+    // The size a load tree must have after k ops: a lane whose writes do nothing cannot read 0 B/op unseen.
+    const bpCheckHeld = (what, tree, k, exp) => {
+        const at = k & (2 * CAP - 1);
+        const want = exp ? 1024 + (k & 1) : at <= CAP ? at : 2 * CAP - at;
+        if (tree.size !== want) bpFaults.push(what + ' tree holds ' + tree.size + ' after ' + k + ' ops, want ' + want);
+    };
+
     // ---- G9: frac + p31 value-fill lanes, MINOR-GC gated (stage G, v1.4.0) --
     // The 1.3.0 audit's boxing defects fire only when a NON-Smi double crosses a
     // fold: F3 (LinkCutTree _pull), F4 (SegmentTree / SegmentTree2D / PersistentSeg-
@@ -1419,6 +1555,49 @@ async function main() {
     const stepG9QhP31PushPop = () => { const id = g9QhP31.pop(); g9QhP31.push(id, g9P31[g9k & G9MASK]); g9acc = (g9acc + id) | 0; g9k = (g9k + 1) | 0; };
     const stepG9QhFracChangeKey = () => { const id = g9k & G9MASK; g9QhCk.changeKey(id, g9Frac[(g9k + (g9k >> 12) * 1031) & G9MASK]); g9acc = (g9acc + id) | 0; g9k = (g9k + 1) | 0; };
 
+    // BPlusTree: key AND value are fractional (or past 2^31), read from Float64Array slots and handed
+    // straight to set / delete; only a boolean comes back, so the lane body itself sinks no double.
+    // set[..] overwrites in place on a full tree, with a new value on every pass (the QuadHeap offset);
+    // SAW / EDGE / EXP are the loads of phase 2a on trees of their own. Budget k=0: the doors store the
+    // numbers in a typed-array slot, so a box or an object made by a write is one object per op and red.
+    // What these lanes cannot see: an argument passed on to a body that V8 inlines here costs nothing.
+    // The lanes that keep the bodies out of line are in test/perf.
+    function g9MakeBp(vals) {
+        const t = new BPlusTree(4096);
+        for (let i = 0; i < 4096; i++) t.set(vals[i], vals[i]);
+        return t;
+    }
+    const g9BpSetFrac = g9MakeBp(g9Frac), g9BpSetP31 = g9MakeBp(g9P31);
+    const g9BpSaw = new BPlusTree(4096), g9BpEdge = new BPlusTree(4096), g9BpExp = new BPlusTree(1025);
+    const g9Rising = g9Frac.slice().sort();
+    let g9BpSawK = 0, g9BpEdgeK = 0, g9BpExpK = 0;
+    const stepG9BpFracSet = () => {
+        g9BpSetFrac.set(g9Frac[g9k & G9MASK], g9Frac[(g9k + (g9k >> 12) * 1031) & G9MASK]);
+        g9k = (g9k + 1) | 0;
+    };
+    const stepG9BpP31Set = () => {
+        g9BpSetP31.set(g9P31[g9k & G9MASK], g9P31[(g9k + (g9k >> 12) * 1031) & G9MASK]);
+        g9k = (g9k + 1) | 0;
+    };
+    const stepG9BpSaw = () => {
+        const j = g9BpSawK & G9MASK;
+        if ((g9BpSawK & 4096) === 0) g9BpSaw.set(g9Frac[j], g9Frac[j]);
+        else g9acc = (g9acc + (g9BpSaw.delete(g9Frac[(j * 40503) & G9MASK]) ? 1 : 0)) | 0;
+        g9BpSawK = (g9BpSawK + 1) | 0;
+    };
+    const stepG9BpEdge = () => {
+        const j = g9BpEdgeK & G9MASK;
+        if ((g9BpEdgeK & 4096) === 0) g9BpEdge.set(g9Rising[4095 - j], g9Frac[j]);
+        else g9acc = (g9acc + (g9BpEdge.delete(g9Rising[j]) ? 1 : 0)) | 0;
+        g9BpEdgeK = (g9BpEdgeK + 1) | 0;
+    };
+    const stepG9BpExp = () => {
+        const t = g9BpExpK >> 1;
+        if ((g9BpExpK & 1) === 0) g9BpExp.set(t + 0.5, g9Frac[t & G9MASK]);
+        else g9acc = (g9acc + (g9BpExp.delete(t - 1023.5) ? 1 : 0)) | 0;
+        g9BpExpK = (g9BpExpK + 1) | 0;
+    };
+
     // CONTROL (teeth): a lane that MUST allocate RETAINED bytes -- measureAllocs
     // reports per-call RETAINED heap growth (min over batches), so the control
     // pushes into a live array that grows every call. The instrument has to report
@@ -1452,7 +1631,9 @@ async function main() {
         stepWtAccess, stepWtRank, stepWtSelect, stepWtQuantile, stepWtRangeCount,
         stepCtRangeMinIndex, stepCtRangeMin, stepCtAt, stepCtTopology,
         stepLctPathAgg, stepLctPathAgg2, stepLctFindRoot, stepLctConnected, stepLctCutLink, stepLctSetValue,
-        stepEttSubtreeAgg, stepEttComponentAgg, stepEttComponentSize, stepEttSubtreeSize, stepEttConnected, stepEttHasEdge, stepEttAt, stepEttSetValue, stepEttCutLink]) {
+        stepEttSubtreeAgg, stepEttComponentAgg, stepEttComponentSize, stepEttSubtreeSize, stepEttConnected, stepEttHasEdge, stepEttAt, stepEttSetValue, stepEttCutLink,
+        stepBpGet, stepBpSet, stepBpDelete, stepBpHas, stepBpRankSelect, stepBpNeighbours,
+        stepBpSaw, stepBpEdge, stepBpExp, stepBpMiss]) {
         const r = measureAllocs(step, { iterations: 100000, batches: 8 });
         const bpc = r.bytesPerCall === null ? 0 : r.bytesPerCall;
         const b = Math.max(0, Math.round(bpc));
@@ -1518,7 +1699,10 @@ async function main() {
         ['QuadHeap.push/pop[frac]', stepG9QhFracPushPop, 0], ['QuadHeap.push/pop[p31]', stepG9QhP31PushPop, 0],
         ['QuadHeap.changeKey[frac]', stepG9QhFracChangeKey, 0],
         ['ETT.setValue[frac]', stepG9EttFracSetValue, 1], ['ETT.setValue[p31]', stepG9EttP31SetValue, 1],
-        ['ETT.subtreeAggregate[frac]', stepG9EttFracSubtreeAgg, 1], ['ETT.componentAggregate[frac]', stepG9EttFracComponentAgg, 1]]) {
+        ['ETT.subtreeAggregate[frac]', stepG9EttFracSubtreeAgg, 1], ['ETT.componentAggregate[frac]', stepG9EttFracComponentAgg, 1],
+        ['BPlusTree.set[frac]', stepG9BpFracSet, 0], ['BPlusTree.set[p31]', stepG9BpP31Set, 0],
+        ['BPlusTree.SAW[frac]', stepG9BpSaw, 0], ['BPlusTree.EDGE[frac]', stepG9BpEdge, 0],
+        ['BPlusTree.EXP[frac]', stepG9BpExp, 0]]) {
         const scav = await countG9(step);
         const budget = g9Budget(k);
         const red = scav > budget;
@@ -1576,6 +1760,13 @@ async function main() {
     if (lctacc === 0x7fffffff) throw new Error('unreachable'); // keep lctacc live
     if (ettacc === 0x7fffffff) throw new Error('unreachable'); // keep ettacc live
     if (qracc === 0x7fffffff) throw new Error('unreachable'); // keep qracc live
+    if (bpHits > 0) bpFaults.push(bpHits + ' misses gave an answer');
+    bpCheckHeld('SAW', bpSaw, bpSawK, false);
+    bpCheckHeld('EDGE', bpEdge, bpEdgeK, false);
+    bpCheckHeld('EXP', bpExp, bpExpK, true);
+    bpCheckHeld('SAW[frac]', g9BpSaw, g9BpSawK, false);
+    bpCheckHeld('EDGE[frac]', g9BpEdge, g9BpEdgeK, false);
+    bpCheckHeld('EXP[frac]', g9BpExp, g9BpExpK, true);
     const allocOk = allocBytes === 0;
 
     // The control MUST be detected as allocating (teeth). If it reads 0, the
@@ -1780,6 +1971,9 @@ async function main() {
         { const qid = qinst.pop(); qinst.push(qid, (i * 2654435761) & 0xffff); sink = (sink + qid) | 0; }
         if ((i & 7) === 0) qinst.changeKey(i & MASK, (i * 40503) & 0xffff);
         if ((i & 63) === 0) { const rid = i & MASK; if (qinst.remove(rid)) qinst.push(rid, i & 0xffff); }
+        // BPlusTree churn: one SAW op every op -- splits, shares, fuses and a growing and shrinking root
+        // inside the GC window, on rows of the fixed columns, zero alloc.
+        stepBpSaw();
         if ((i & 8191) === 0) {
             gc.sampleHeap(performance.now(), process.memoryUsage().heapUsed);
         }
@@ -1788,6 +1982,8 @@ async function main() {
     const s2 = gc.summary();
     const report = checkNoGc(s2, { maxMajor: 0, maxPauseMs: 2 });
     gc.stop();
+    bpCheckHeld('SAW (phase 2b)', bpSaw, bpSawK, false);
+    if (bpacc === 0x7fffffff) throw new Error('unreachable'); // keep bpacc live
 
     // ---- phase 2c: arrayBuffers must not grow ------------------------------
     // Fill / clear ONE reused heap in a loop: the three typed arrays are fixed at
@@ -2116,6 +2312,112 @@ async function main() {
     const abDelta = abAfter - abBefore;
     const abOk = abDelta <= 0;
 
+    // ---- phase 2c for BPlusTree: a soak of its own --------------------------
+    // ONE reused tree under all three loads. After each part the structure walker reads every row in use and
+    // both free lists, so a lost or doubled row fails in the round that made it. The walker's marks are small
+    // typed arrays and V8 may free the memory of a collected one a moment after the collection, so the readings
+    // here are settled ones. In the soak above such a reading would hide growth of another class, hence two soaks.
+    // Two rules, both on arrayBuffers: no growth over the 2,000 rounds, and none between two walks. Only the second
+    // sees a column of more than 64 B that is replaced by a new one of the same size, because the old one is
+    // collected.
+    const { walk: bpWalk } = await import('./tools/BPlusTreeWalk.mjs');
+    const bpSeen = [];
+    const abBpt = new BPlusTree(1024);
+    let abBptAt = 0;                              // arrayBuffers when the last walk ended
+    const abBptWalk = (part, held) => {
+        if (bpFaults.length >= 5) return;
+        const grew = process.memoryUsage().arrayBuffers - abBptAt;
+        if (!(grew <= 0)) bpFaults.push('soak ' + part + ': arrayBuffers grew by ' + grew + ' since the last walk');
+        try {
+            bpWalk(abBpt);
+            if (abBpt.size !== held) throw new Error('holds ' + abBpt.size + ', want ' + held);
+        } catch (e) { bpFaults.push('soak ' + part + ': ' + e.message); }
+        abBptAt = process.memoryUsage().arrayBuffers;
+    };
+    globalThis.gc();
+    await new Promise((r) => setTimeout(r, 50));
+    globalThis.gc();
+    const abBptBefore = process.memoryUsage().arrayBuffers;
+    abBptAt = abBptBefore;
+    for (let r = 0; r < 2000; r++) {
+        // BPlusTree: SAW, EDGE and EXP on the one reused tree, each walked half-way and at its end. SAW and
+        // EDGE drain the tree by deletes; EXP leaves 512 entries for clear().
+        for (let i = 0; i < 1024; i++) abBpt.set((i * 2654435761) & 1023, i);
+        for (let i = 0; i < 512; i++) abBpt.delete((i * 40503) & 1023);
+        abBptWalk('SAW half drained', 512);
+        for (let i = 512; i < 1024; i++) abBpt.delete((i * 40503) & 1023);
+        abBptWalk('SAW drained', 0);
+        for (let i = 1023; i >= 0; i--) abBpt.set(i, i);
+        for (let i = 0; i < 500; i++) abBpt.delete(i);
+        abBptWalk('EDGE half drained', 524);
+        for (let i = 500; i < 1024; i++) abBpt.delete(i);
+        abBptWalk('EDGE drained', 0);
+        for (let i = 0; i < 1500; i++) { abBpt.set(i + 0.5, i); abBpt.delete(i - 511.5); }
+        abBptWalk('EXP', 512);
+        abBpt.clear();
+        abBptWalk('clear', 0);
+    }
+    globalThis.gc();
+    await new Promise((r) => setTimeout(r, 50));
+    globalThis.gc();
+    const abBptDelta = process.memoryUsage().arrayBuffers - abBptBefore;
+    if (!(abBptDelta <= 0)) bpFaults.push('soak: arrayBuffers grew by ' + abBptDelta + ' over 2,000 rounds');
+    bpSeen.push('soak growth=' + abBptDelta);
+
+    // ---- phase 2d: the BPlusTree loads reach the rules they are there for ----
+    // Control: the class without the prepend rule must break the EDGE fill, the class without the lazy
+    // front delete the EDGE drain, else the numbers above prove nothing.
+    const { readFileSync } = await import('node:fs');
+    const { buildMutant } = await import('./tools/BPlusTreeMutants.mjs');
+    const bpSource = readFileSync(new URL('../LogN.js', import.meta.url), 'utf8');
+    for (const run of [bpEdgeNumbers, bpExpNumbers, bpSawNumbers]) {
+        try {
+            const off = run(BPlusTree, bpWalk, bpSeen);
+            if (off !== '') bpFaults.push(off);
+        } catch (e) { bpFaults.push(run.name + ': ' + e.message); }
+    }
+    for (const [name, part] of [['no-prepend', 'EDGE fill: '], ['no-lazy-front', 'EDGE drain: ']]) {
+        let off;
+        try {
+            const text = Buffer.from(buildMutant(bpSource, name)).toString('base64');
+            off = bpEdgeNumbers((await import('data:text/javascript;base64,' + text)).BPlusTree, bpWalk);
+        } catch (e) { off = 'control did not run: ' + e.message; }
+        bpSeen.push(name + ' -> ' + (off || 'NOT SEEN'));
+        if (!off.startsWith(part)) bpFaults.push('control ' + name + ': ' + (off || 'the EDGE numbers did not move'));
+    }
+
+    // ---- phase 2e: BPlusTree reject storm ----------------------------------
+    // Every refused call throws and leaves a full tree as it was: all nine columns and every scalar, the
+    // size among them, compared after each round of nine calls. Outside every GC window, because an Error
+    // is an object. Control: one accepted overwrite must show in the value column.
+    const { snapshot, sameAs } = await import('./tools/BPlusTreeStructure.mjs');
+    const bpFull = new BPlusTree(300);
+    for (let i = 0; i < 300; i++) bpFull.set(i, i + 0.5);
+    const bpBefore = snapshot(bpFull);
+    const bpBad = [
+        ['set(NaN, 1)', () => bpFull.set(NaN, 1)], ['set(1, NaN)', () => bpFull.set(1, NaN)],
+        ["set('5', 1)", () => bpFull.set('5', 1)], ['set(new key)', () => bpFull.set(1000, 1)],
+        ['delete(Infinity)', () => bpFull.delete(Infinity)], ['has(undefined)', () => bpFull.has(undefined)],
+        ['rank(null)', () => bpFull.rank(null)], ['select(1.5)', () => bpFull.select(1.5)],
+        ['rangeIter(2, 1)', () => bpFull.rangeIter(2, 1)]];
+    let bpRefused = 0;
+    for (let n = 0; n < 20000; n++) {
+        const [name, call] = bpBad[n % 9];
+        let said = 'no throw';
+        try { call(); } catch (e) { said = String(e && e.message); }
+        if (said.startsWith('[lite-logn] ')) bpRefused++;
+        else { bpFaults.push('reject storm, ' + name + ': ' + said); break; }
+        if (n % 9 !== 8 && n !== 19999) continue;
+        try { sameAs(bpFull, bpBefore, 'reject storm, call ' + n); } catch (e) { bpFaults.push(e.message); break; }
+    }
+    let bpMoved = '';
+    bpFull.set(7, 1);
+    try { sameAs(bpFull, bpBefore, 'overwrite'); } catch (e) { bpMoved = e.message; }
+    if (!bpMoved.startsWith('overwrite: _lVal[')) {
+        bpFaults.push('reject storm control: the overwrite did not show in _lVal (' + (bpMoved || 'no change') + ')');
+    }
+    bpSeen.push('refused=' + bpRefused + '/20000');
+
     // ---- verdict + GATE line ----------------------------------------------
     // G9 gate: the minor-GC instrument must have teeth (one-box control trips, clean
     // int control does not), and NO frac / p31 boxing lane may exceed the budget. On
@@ -2123,7 +2425,8 @@ async function main() {
     // -- the expected stage-G red (the boxing is not yet fixed; that is stage A / M).
     const g9Ok = g9FlagsOk && g9TeethOk && g9Red === 0 && g9Undefer === 0;
     const ok = report.ok && live === 0 && leaks.length === 0 &&
-        findings.length === 0 && allocOk && controlOk && abOk && conservationOk && g9Ok;
+        findings.length === 0 && allocOk && controlOk && abOk && conservationOk && g9Ok &&
+        bpFaults.length === 0;
 
     console.log(
         'GATE leak=size ' + live + '/0 findings=' + findings.length +
@@ -2132,7 +2435,7 @@ async function main() {
         ' maxMs=' + s2.gc.maxMs.toFixed(2) +
         ' | alloc=' + allocBytes + ' B/op' +
         ' | ' + (ok ? 'ok' : 'FAIL') +
-        ' (BinaryHeap + QuadHeap + Fenwick + SegmentTree + SkipList + Treap + Scapegoat + MinMaxHeap + SplayTree + BinomialHeap + PairingHeap + FibonacciHeap + Fenwick2D + SegmentTree2D + SortedArray + PersistentSegTree + MergeSortTree + WaveletTree + CartesianTree + LinkCutTree + EulerTourTree; control=' + controlBytes + ' B/op sink=' + sink +
+        ' (BinaryHeap + QuadHeap + Fenwick + SegmentTree + SkipList + Treap + Scapegoat + MinMaxHeap + SplayTree + BinomialHeap + PairingHeap + FibonacciHeap + Fenwick2D + SegmentTree2D + SortedArray + PersistentSegTree + MergeSortTree + WaveletTree + CartesianTree + LinkCutTree + EulerTourTree + BPlusTree; control=' + controlBytes + ' B/op sink=' + sink +
         ' abGrowth=' + abDelta + ' conservation=' + (conservationOk ? 'ok' : 'FAIL') + ')');
 
     // G9: frac / p31 value-fill lanes, MINOR-GC gated, S7k per-lane k budgets.
@@ -2140,7 +2443,11 @@ async function main() {
         '->' + g9OneBoxLate + ' drift=' + (g9DriftOk ? 'ok' : 'DRIFT') + ' teeth=' + (g9TeethOk ? 'ok' : 'BLIND') +
         ' red=' + g9Red + '/' + g9Report.length + '): ' + g9Report.join(' '));
 
+    console.log('BPlusTree loads and reject storm (' + (bpFaults.length === 0 ? 'ok' : 'FAIL') + '): ' +
+        bpSeen.join(', '));
+
     if (!ok) {
+        for (const f of bpFaults) console.error('  BPlusTree ' + f);
         for (const v of report.violations) {
             console.error('  violation ' + v.metric + ' limit=' + v.limit + ' actual=' + v.actual);
         }

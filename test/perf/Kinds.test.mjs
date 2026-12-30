@@ -172,6 +172,23 @@ for (const r of rows) {
     });
 }
 
+// ---- exact rule -----------------------------------------------------------------
+// In an ni- shard a lane that declares `exact` must read its k boxes, not just stay under their budget:
+// a call that was inlined after all, or is no longer made, reads 0 there and passes the budget. One test
+// per exact row with k >= 1, held to the scale at the start AND at the end of the shard.
+for (const r of rows) {
+    if (!IS_NOINLINE || r.k < 1) continue;
+    const lane = LANES.find((l) => l.id === r.id);
+    if (!lane || !lane.exact) continue;
+    test('exact: ' + r.id + ' [' + r.kind + '] reads k=' + r.k + ' boxes, +-0.5', () => {
+        for (const B of [B1, B1late]) {
+            assert.ok(KINDS.exactVerdict(r.scav, r.k, B),
+                r.id + ' [' + r.kind + '] read ' + r.scav + ' scavenges, not ' + r.k + ' +-0.5 x ' + B +
+                '. Fix the code or the lane, never the rule.');
+        }
+    });
+}
+
 // ---- twin rule (v1.6.0) -------------------------------------------------------
 // A lane that declares `twin` is ALSO held to its twin's reading: the row of the twin lane for the
 // SAME kind, measured in THIS child (same process, same Bcalib). One test per twinned row, so a red

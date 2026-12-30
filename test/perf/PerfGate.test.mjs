@@ -20,7 +20,7 @@
  */
 
 import { zgcSuite } from '@zakkster/lite-perf-gate';
-import { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap } from '../../LogN.js';
+import { VERSION, BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, QuadHeap, BPlusTree } from '../../LogN.js';
 
 const CAP = 1 << 14;        // heap capacity 16384
 const MASK = CAP - 1;       // power-of-2 mask: id & MASK is always in [0, CAP)
@@ -1877,6 +1877,138 @@ const ettConnectedChurn = {
     statsOf(s) { return { grows: ettGrows(s) }; },
 };
 
+/** BPlusTree's zero-alloc counter: the byte lengths of its nine columns, its two path arrays and its
+ *  key / value scratch, all fixed at construction, so the delta across the window must be 0. */
+function bpGrows(s) {
+    const t = s.bp;
+    return t._lKey.buffer.byteLength + t._lVal.buffer.byteLength + t._lLen.buffer.byteLength +
+        t._lNext.buffer.byteLength + t._lPrev.buffer.byteLength + t._nSep.buffer.byteLength +
+        t._nChild.buffer.byteLength + t._nCnt.buffer.byteLength + t._nKeys.buffer.byteLength +
+        t._pNode.buffer.byteLength + t._pIdx.buffer.byteLength + t._sF64.buffer.byteLength;
+}
+
+const BP_LEN = IN_A.length;             // 4096 distinct integer keys
+const BP_CYCLE_MASK = 2 * BP_LEN - 1;   // SAW / EDGE: BP_LEN sets, then BP_LEN deletes
+const BP_UP = IN_A.slice().sort();      // the same keys, rising
+
+/** A BPlusTree filled to capacity with the keys of IN_A. */
+function bpFill() {
+    const t = new BPlusTree(BP_LEN);
+    for (let i = 0; i < BP_LEN; i++) t.set(IN_A[i], i);
+    return t;
+}
+
+/** get churn: a hit on a resident cycling key, folded into an int32 accumulator. Zero allocation. */
+const bpGetChurn = {
+    name: 'BPlusTree get churn',
+    setup() { return { bp: bpFill(), tick: 0, acc: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0, acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            acc = (acc + (bp.get(IN_A[t & IN_MASK]) | 0)) | 0;
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0; s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
+/** set churn: a set of a resident cycling key updates its value in place on a FULL tree. Zero allocation. */
+const bpSetChurn = {
+    name: 'BPlusTree set churn (in-place update)',
+    setup() { return { bp: bpFill(), tick: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0;
+        for (let i = 0; i < n; i++) { bp.set(IN_A[t & IN_MASK], t & 0xffff); t = (t + 1) | 0; }
+        s.tick = t | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
+/** delete + set churn: each op deletes a resident key and sets it again, size steady. Zero allocation. */
+const bpDeleteChurn = {
+    name: 'BPlusTree delete + set churn',
+    setup() { return { bp: bpFill(), tick: 0, acc: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0, acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            const key = IN_A[t & IN_MASK];
+            if (bp.delete(key)) acc = (acc + 1) | 0;
+            bp.set(key, t & 0xffff);
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0; s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
+/**
+ * SAW churn: one op is one set or one delete. Each cycle fills an empty tree in one hashed key order and
+ * empties it in another, so leaves and nodes split, share, fuse and go back to the free lists, and the
+ * root moves up and down. The tree must be empty again at the end of a cycle. Zero allocation.
+ */
+const bpSawChurn = {
+    name: 'BPlusTree SAW churn (fill hashed, empty hashed)',
+    setup() { return { bp: new BPlusTree(BP_LEN), tick: 0, acc: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0, acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            const p = t & BP_CYCLE_MASK;
+            if (p < BP_LEN) bp.set(IN_A[p], p);
+            else if (bp.delete(IN_A[Math.imul(p, 1597) & IN_MASK])) acc = (acc + 1) | 0;
+            if (p === BP_CYCLE_MASK && bp.size !== 0) throw new Error('SAW left ' + bp.size + ' entries');
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0; s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
+/**
+ * EDGE churn: one op is one set or one delete. Each cycle fills an empty tree with falling keys (every
+ * insert at the front) and empties it with rising ones (the first leaf drains, is freed, and the next one
+ * takes its place). The tree must be empty again at the end of a cycle. Zero allocation.
+ */
+const bpEdgeChurn = {
+    name: 'BPlusTree EDGE churn (fill falling, empty rising)',
+    setup() { return { bp: new BPlusTree(BP_LEN), tick: 0, acc: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0, acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            const p = t & BP_CYCLE_MASK;
+            if (p < BP_LEN) bp.set(BP_UP[IN_MASK - p], p);
+            else if (bp.delete(BP_UP[p & IN_MASK])) acc = (acc + 1) | 0;
+            if (p === BP_CYCLE_MASK && bp.size !== 0) throw new Error('EDGE left ' + bp.size + ' entries');
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0; s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
+/** order mix: has / rank / select / successor / predecessor on a resident cycling key. Zero allocation. */
+const bpOrderMix = {
+    name: 'BPlusTree order-statistic mix (buffers never grow)',
+    setup() { return { bp: bpFill(), tick: 0, acc: 0 }; },
+    hot(s, n) {
+        const bp = s.bp;
+        let t = s.tick | 0, acc = s.acc | 0;
+        for (let i = 0; i < n; i++) {
+            const key = IN_A[t & IN_MASK];
+            acc = (acc + (bp.has(key) ? 1 : 0) + bp.rank(key) + (bp.select(t & IN_MASK) | 0)) | 0;
+            acc = (acc + (bp.successor(key) | 0) + (bp.predecessor(key) | 0)) | 0;
+            t = (t + 1) | 0;
+        }
+        s.tick = t | 0; s.acc = acc | 0;
+    },
+    statsOf(s) { return { grows: bpGrows(s) }; },
+};
+
 /**
  * The teeth (G8 / N4): exactly ONE HeapNumber box per op -- a non-Smi double stored
  * into a PACKED_ELEMENTS (tagged) array slot. This is the 16 B/op signal the audit
@@ -1954,6 +2086,7 @@ zgcSuite({
         ctRangeMinIndexChurn, ctRangeMinChurn, ctTopologyChurn,
         lctPathAggChurn, lctLinkCutChurn, lctEvertChurn,
         ettSubtreeAggChurn, ettCutLinkChurn, ettConnectedChurn,
+        bpGetChurn, bpSetChurn, bpDeleteChurn, bpSawChurn, bpEdgeChurn, bpOrderMix,
         quadPushPopChurn, quadChangeKeyChurn, quadReadMix].map(chunked),
     mustFail: [chunked(teethOneBoxAlloc)],
 });

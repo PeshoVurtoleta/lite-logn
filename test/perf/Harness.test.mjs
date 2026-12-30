@@ -21,6 +21,7 @@
  *   (h) a B1 that drifts more than DRIFT_GUARD (15% at kMax=2) across the shard fails
  *   (m) a lane that allocates an object and an array literal per op and keeps them alive
  *       for a while -> RED (reads about 0 when allocation-site pretenuring is on, LEDGER #82)
+ *   (n) an ni- lane that declares `exact` and reads 0 or k+1 boxes -> its exact test fails
  * plus static checks of the S7k budget math and of the G-EXIT record against the registry, and
  * the flag handling of the torture re-exec (`--bootstrap-only`).
  *
@@ -34,6 +35,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import {
     budgetK, laneK, budgetFor, BOUNDARY, LANES, SHARDS, SHARDS_KINDS, SHARDS_NOINLINE,
     expectedCells, INJECTED, DRIFT_GUARD, driftGuardFor, registryKMax, staleZeroBoundary,
@@ -88,12 +90,12 @@ const ANSI = /\x1b\[[0-9;]*m/g;                   // SGR colour escapes (\x1b = 
 
 // One injected Kinds.test.mjs shard, parsed: LANE rows by id, node:test verdicts by name
 // (the spec reporter, as Lanes.mjs runs it, passes the LANE / CALIB lines through raw).
-async function shard(id, flags) {
+async function shard(id, flags, inject = INJECT) {
     const r = await run(['--expose-gc', ...flags, '--test', '--test-reporter=spec', KINDS_TEST],
-        { LOGN_SHARD: id, LOGN_INJECT: INJECT });
+        { LOGN_SHARD: id, LOGN_INJECT: inject });
     const lanes = {};
     const tap = {};
-    let calib = null, calibEnd = null, inject = null;
+    let calib = null, calibEnd = null, injectLine = null;
     for (const raw of r.out.split('\n')) {
         const line = raw.replace(ANSI, '');            // belt and braces: strip any colour that slips through
         if (line.startsWith('LANE\t')) {
@@ -101,12 +103,12 @@ async function shard(id, flags) {
             lanes[p[2]] = { kind: p[3], k: p[4], scav: +p[5], budget: +p[6], verdict: p[7] };
         } else if (line.startsWith('CALIB\t')) calib = line;
         else if (line.startsWith('CALIBEND\t')) calibEnd = line;
-        else if (line.startsWith('INJECT\t')) inject = line;
+        else if (line.startsWith('INJECT\t')) injectLine = line;
         // spec reporter: "\u2714 name (1.2ms)" = pass, "\u2716 name (1.2ms)" = fail.
         const m = /^\s*(\u2714|\u2716) (.*) \([\d.]+ms\)\s*$/.exec(line);
         if (m && !(m[2] in tap)) tap[m[2]] = m[1] === '\u2714';
     }
-    return { ...r, lanes, tap, calib, calibEnd, inject };
+    return { ...r, lanes, tap, calib, calibEnd, inject: injectLine };
 }
 function tapOf(res, prefix) {
     for (const name of Object.keys(res.tap)) if (name.indexOf(prefix) === 0) return res.tap[name];
@@ -120,10 +122,42 @@ function lanes(mode, extraEnv) {
     return run([LANES_JS], { LOGN_LANES_SELFTEST: 'fenwick:' + FAKE, LOGN_FAKE_MODE: mode, ...extraEnv });
 }
 
+// The injection module of case (n), written to a temporary folder: one ni- shard, every lane k = 1.
+//   Inj.exactOne  -- 1 box,   exact -> budget GREEN, exact test PASS (control)
+//   Inj.exactZero -- 0 boxes, exact -> budget GREEN, exact test FAIL
+//   Inj.exactTwo  -- 2 boxes, exact -> budget RED,   exact test FAIL
+//   Inj.plainZero -- 0 boxes, no `exact` -> budget GREEN, no exact test
+const EXACT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'logn-exact-'));
+const EXACT_INJECT = path.join(EXACT_DIR, 'ExactInject.mjs');
+fs.writeFileSync(EXACT_INJECT, `
+export default function inject({ LANES, SIG, SHARDS, NOINLINE_FLAGS, CHUNK, INMASK, SINKMASK }) {
+    const make = () => ({ box: [{}, {}] });
+    const boxes = (n) => (st, IN, base, sink, si) => {
+        const b = st.box;
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const t = (base + j) | 0;
+            for (let i = 0; i < n; i++) b[i] = IN[(t + i) & INMASK];
+            a += t;
+        }
+        sink[si & SINKMASK] = a;
+    };
+    const lane = (id, n, exact) => {
+        SIG[id] = [1, 'none'];
+        LANES.push({ id, io: 'doubleIO', group: 'ni-inj-exact', kinds: ['frac'], make, run: boxes(n), exact });
+    };
+    lane('Inj.exactOne', 1, true);
+    lane('Inj.exactZero', 0, true);
+    lane('Inj.exactTwo', 2, true);
+    lane('Inj.plainZero', 0, undefined);
+    SHARDS['ni-inj-exact'] = { groups: ['ni-inj-exact'], flags: NOINLINE_FLAGS.slice() };
+}
+`);
+
 // ---- spawn everything in parallel -------------------------------------------
 const [
     sMain, sStale, sMayZero, sDrift, sDefer, sTwin, sRing, sNiOk, sNiNoFlag, sNoMin, sNoMax, sNoNcr, sNoNasp,
-    sNaspOverride, sNiOverride,
+    sNaspOverride, sNiOverride, sExact,
     lOk, lNoCalib, lNoEnd, lZero, lShort, lLong, lExit1, lLeak,
     tUnderscore, tMarkerGuard, tSemiOnly, tSemiMarker, tAllMarker, tLateOn,
 ] = await Promise.all([
@@ -143,6 +177,7 @@ const [
     shard('inj-tiny', [MAXS, MINS, NCR]),
     shard('inj-tiny', [...PIN, '--allocation_site_pretenuring']),
     shard('ni-inj', [...PIN, NOINL, '--max-inlined-bytecode-size=460']),
+    shard('ni-inj-exact', [...PIN, NOINL], EXACT_INJECT),
     lanes('ok'),
     lanes('nocalib'),
     lanes('nocalibend'),
@@ -168,6 +203,8 @@ const [
     // a later underscore-spelled override turns pretenuring back on: the re-exec must strip it.
     run(['--expose-gc', MINS, MAXS, NASP, '--allocation_site_pretenuring', TORTURE, '--bootstrap-only'], {}, 30000),
 ]);
+
+fs.rmSync(EXACT_DIR, { recursive: true, force: true });
 
 // The bootstrap probe is gated on the argv TOKEN, not an env var, and it MUST NOT be able
 // to fake a green gate. Prove it directly: a real pinned run with the OLD env var set (and
@@ -330,6 +367,22 @@ test('(m) an object + an array literal per op, kept in a 2^17-slot ring -> RED a
     // a 1024-slot ring, which cannot show the missing flag, reads under 8 x B1
     assert.ok(l.scav >= 8 * B1, 'ringLit read ' + l.scav + ' scavenges at B1=' + B1);
     assert.notEqual(sRing.code, 0);
+});
+
+// ---- (n) the exact rule, per row (Kinds.test.mjs) -----------------------------
+test('(n) an exact ni- lane: 1 box passes; 0 boxes stay inside the budget and fail; 2 boxes fail', () => {
+    const name = (id) => 'exact: ' + id + ' [frac]';
+    const one = expectLane(sExact, 'Inj.exactOne', 'PASS', 1);
+    assert.ok(one.scav >= 8, 'the 1-box lane read ' + one.scav);
+    assert.equal(tapOf(sExact, name('Inj.exactOne')), true, sExact.out);
+    const zero = expectLane(sExact, 'Inj.exactZero', 'PASS', 1);
+    assert.ok(zero.scav <= 2, 'the 0-box lane read ' + zero.scav);
+    assert.equal(tapOf(sExact, name('Inj.exactZero')), false, 'the exact rule did not fire on 0 boxes');
+    expectLane(sExact, 'Inj.exactTwo', 'FAIL', 1);
+    assert.equal(tapOf(sExact, name('Inj.exactTwo')), false, 'the exact rule did not fire on 2 boxes');
+    expectLane(sExact, 'Inj.plainZero', 'PASS', 1);
+    assert.equal(tapOf(sExact, 'exact: Inj.plainZero'), undefined, 'a lane without `exact` got an exact test');
+    assert.notEqual(sExact.code, 0);
 });
 
 // ---- (e) Lanes.mjs integrity checks (fake shard) ----------------------------
@@ -495,14 +548,16 @@ test('BOUNDARY: every entry names a registered lane', () => {
     const ids = new Set(LANES.map((l) => l.id));
     for (const id of BOUNDARY) assert.ok(ids.has(id), 'BOUNDARY entry ' + id + ' has no lane');
 });
-test('shard registry: kinds = 832 cells, noinline = 705 cells, every shard > 0', () => {
+test('shard registry: kinds = 904 cells, noinline = 765 cells, every shard > 0', () => {
     // 1.4.0 added 5 new-API lanes (setFrom x2, search, quantileInto, rebuildFrom): +36 kinds cells    // (5 kinds x each group shard + 1 p30 each) and +25 noinline cells, over the 1.3.0 639 / 534 (setFrom x2, search, searchFrom, quantileInto, rebuildFrom).
     // 1.5.0 added the EulerTourTree group (9 lanes): +45 kinds cells (ett shard) + 9 p30 cells = +54 kinds,
     // and +45 noinline cells (ni-ett shard), over 1.4.x's 675 / 564.
     // 1.6.0 added the 7 QuadHeap lanes to the binheap group: +35 kinds cells (binheap shard) + 7 p30 cells = +42 kinds,
     // and +35 noinline cells (ni-binheap shard), over 1.5.x's 729 / 609.
     // The gcd-* groups (16 lanes on the gcd fold) added +61 kinds cells and +61 noinline cells over 1.6.x's 771 / 644;
-    // they have no p30 cells, and every shard outside them still sums to 771 / 644.
+    // they have no p30 cells.
+    // BPlusTree added 12 lanes: +60 kinds cells (bplus shard) + 12 p30 cells = +72 kinds, and +60 noinline cells
+    // (ni-bplus shard), so every shard outside the gcd-* groups sums to 843 / 704.
     const isGcd = (s) => s.indexOf('gcd-') === 0 || s.indexOf('ni-gcd-') === 0;
     let a = 0, b = 0, aGcd = 0, bGcd = 0;
     for (const s of SHARDS_KINDS) {
@@ -517,14 +572,19 @@ test('shard registry: kinds = 832 cells, noinline = 705 cells, every shard > 0',
         b += n;
         if (isGcd(s)) bGcd += n;
     }
-    assert.equal(a, 832);
-    assert.equal(b, 705);
-    assert.equal(a - aGcd, 771, 'kinds cells outside the gcd-* shards');
-    assert.equal(b - bGcd, 644, 'noinline cells outside the ni-gcd-* shards');
+    assert.equal(a, 904);
+    assert.equal(b, 765);
+    assert.equal(a - aGcd, 843, 'kinds cells outside the gcd-* shards');
+    assert.equal(b - bGcd, 704, 'noinline cells outside the ni-gcd-* shards');
     for (const s of SHARDS_NOINLINE) assert.ok(SHARDS[s].flags.indexOf(NOINL) !== -1, s);
     for (const s of SHARDS_KINDS.concat(SHARDS_NOINLINE)) {
         for (const f of PIN) assert.ok(SHARDS[s].flags.indexOf(f) !== -1, s + ' ' + f);
     }
+});
+test('bplus shards: 12 lanes of 5 kinds each way, 12 of the p30 cells', () => {
+    assert.equal(expectedCells('bplus'), 60);
+    assert.equal(expectedCells('ni-bplus'), 60);
+    assert.equal(KINDS.lanesForShard('p30').filter((l) => l.group === 'bplus').length, 12);
 });
 test('gcd-* shards: 9 / 8 / 8 / 20 / 16 cells each way, and only fold-gcd lanes carry the kind gcf', () => {
     const want = { 'gcd-seg': 9, 'gcd-seg2d': 8, 'gcd-pst': 8, 'gcd-lct': 20, 'gcd-ett': 16 };
@@ -553,6 +613,145 @@ test('gcd-* shards: 9 / 8 / 8 / 20 / 16 cells each way, and only fold-gcd lanes 
         while (x !== 0) { const r = g % x; g = x; x = r; }
     }
     assert.ok(g >= 2 ** 31, 'gcd of all gcf inputs = ' + g);
+});
+
+// ---- static: the exact rule ---------------------------------------------------------
+test('exact: exactVerdict is (k - 0.5) x B <= scav <= (k + 0.5) x B, and fails closed', () => {
+    const ev = KINDS.exactVerdict;
+    assert.equal(typeof ev, 'function', 'Kinds.mjs does not export exactVerdict');
+    assert.equal(ev(12, 1, 12), true);
+    assert.equal(ev(0, 1, 12), false, 'no box where one is due');
+    assert.equal(ev(24, 1, 12), false, 'two boxes where one is due');
+    assert.equal(ev(12, 2, 12), false, 'one box where two are due');
+    assert.equal(ev(24, 2, 12), true);
+    // both ends of the band, inclusive
+    assert.equal(ev(5, 1, 12), false);
+    assert.equal(ev(6, 1, 12), true);
+    assert.equal(ev(18, 1, 12), true);
+    assert.equal(ev(19, 1, 12), false);
+    assert.equal(ev(17, 2, 12), false);
+    assert.equal(ev(18, 2, 12), true);
+    assert.equal(ev(30, 2, 12), true);
+    assert.equal(ev(31, 2, 12), false);
+    // k < 1 has no lower bound to hold, and a scale of 0 measures nothing
+    assert.equal(ev(0, 0, 12), false);
+    assert.equal(ev(0, 1, 0), false);
+    assert.equal(ev(-12, 1, -12), false);
+    for (const bad of [NaN, undefined, null, Infinity, -Infinity, '12', [12], {}, true]) {
+        assert.equal(ev(bad, 1, 12), false, 'scav=' + String(bad));
+        assert.equal(ev(12, bad, 12), false, 'k=' + String(bad));
+        assert.equal(ev(12, 1, bad), false, 'B=' + String(bad));
+    }
+    // each comparison holds here, so only the finite check can refuse it
+    assert.equal(ev(Infinity, 1, Infinity), false);
+    assert.equal(ev(), false);
+});
+test('exact: the lanes that carry it are the 7 BPlusTree lanes whose doubles only go in', () => {
+    const want = ['BPlusTree.has', 'BPlusTree.set', 'BPlusTree.delete', 'BPlusTree.rank',
+        'BPlusTree.set/dv', 'BPlusTree.SAW', 'BPlusTree.EDGE'];
+    assert.deepEqual(LANES.filter((l) => l.exact !== undefined).map((l) => l.id), want);
+    for (const l of LANES) {
+        if (l.exact === undefined) continue;
+        assert.equal(l.exact, true, l.id);
+        assert.equal(BOUNDARY.has(l.id), false, l.id + ' is in BOUNDARY: inlined, it must read no box');
+        for (const kind of ['frac', 'p31', 'n31', 'p53']) {
+            assert.equal(laneK(l, kind, true), l.id === 'BPlusTree.set/dv' ? 2 : 1, l.id + ' [' + kind + ']');
+        }
+    }
+});
+
+// ---- static: what the BPlusTree lanes do ----------------------------------------------
+// A box count cannot tell a lane that lost one of its calls from one that did not: a `set` boxes its key as
+// a `delete` does. So one cycle (4 chunks, 8,192 ops) of every lane runs here on a counted tree. The calls,
+// their hits and the tree size are pinned, and the doubles that cross per op must be the k of the signature.
+test('BPlusTree lanes: every lane makes its calls, and its signature counts the doubles that cross', () => {
+    const OPS = 8192;
+    const METHODS = ['get', 'has', 'set', 'delete', 'successor', 'predecessor', 'rank', 'select'];
+    // per lane: the calls of one cycle, how many delete / has calls found the key, the size after half a cycle
+    const want = {
+        'BPlusTree.get': [{ get: OPS }, 0, 4096], 'BPlusTree.has': [{ has: OPS }, OPS, 4096],
+        'BPlusTree.set': [{ set: OPS }, 0, 4096], 'BPlusTree.delete': [{ delete: OPS, set: OPS }, OPS, 4096],
+        'BPlusTree.successor': [{ successor: OPS }, 0, 4096], 'BPlusTree.predecessor': [{ predecessor: OPS }, 0, 4096],
+        'BPlusTree.rank': [{ rank: OPS }, 0, 4096], 'BPlusTree.select': [{ select: OPS }, 0, 4096],
+        'BPlusTree.set/dv': [{ set: OPS }, 0, 4096], 'BPlusTree.get/dv': [{ get: OPS }, 0, 4096],
+        'BPlusTree.SAW': [{ set: 4096, delete: 4096 }, 4096, 4096],
+        'BPlusTree.EDGE': [{ set: 4096, delete: 4096 }, 4096, 4096],
+    };
+    const lanes = LANES.filter((l) => l.group === 'bplus');
+    assert.deepEqual(lanes.map((l) => l.id).sort(), Object.keys(want).sort(), 'the bplus lanes');
+    const IN = KINDS.makeInputs('frac');
+    const sink = new Float64Array(1024);
+    for (const l of lanes) {
+        const [calls, hits, half] = want[l.id];
+        const st = l.make('frac');
+        const tree = st instanceof LOGN.BPlusTree ? st : st.t;
+        assert.ok(tree instanceof LOGN.BPlusTree, l.id + ' does not build a BPlusTree');
+        const start = tree.size;
+        const log = [];
+        for (const m of METHODS) {
+            const body = LOGN.BPlusTree.prototype[m];
+            tree[m] = (...args) => { const out = body.apply(tree, args); log.push({ m, args, out }); return out; };
+        }
+        const chunk = (c) => l.run(st, IN, c * KINDS.CHUNK, sink, c);
+        chunk(0); chunk(1);
+        assert.equal(tree.size, half, l.id + ' size after half a cycle');
+        if (start === 0) assert.ok(tree._height >= 2, l.id + ' never grew to two node levels');
+        chunk(2); chunk(3);
+        assert.equal(tree.size, start, l.id + ' size after a cycle');
+        if (start === 0) assert.equal(tree._height, 0, l.id + ' did not go back to a single leaf');
+
+        const seen = {};
+        let found = 0;
+        for (const e of log) {
+            seen[e.m] = (seen[e.m] || 0) + 1;
+            if (e.out === true) found++;
+            if (e.m === 'get') assert.notEqual(e.out, undefined, l.id + ' missed a key');
+        }
+        assert.deepEqual(seen, calls, l.id + ' calls');
+        assert.equal(found, hits, l.id + ' delete / has hits');
+
+        // Distinct non-integer arguments of one op, plus a non-integer answer.
+        const per = log.length / OPS;
+        let k = 0;
+        for (let i = 0; i < log.length; i += per) {
+            const args = new Set();
+            let back = 0;
+            for (let q = i; q < i + per; q++) {
+                for (const x of log[q].args) if (!Number.isInteger(x)) args.add(x);
+                if (typeof log[q].out === 'number' && !Number.isInteger(log[q].out)) back++;
+            }
+            k = Math.max(k, args.size + back);
+        }
+        assert.equal(laneK(l, 'frac', true), k, l.id + ' signature against the doubles that cross');
+    }
+});
+test('BPlusTree.EDGE sets falling keys and deletes rising ones; SAW deletes in another order than it sets', () => {
+    const IN = KINDS.makeInputs('frac');
+    const sink = new Float64Array(1024);
+    for (const id of ['BPlusTree.EDGE', 'BPlusTree.SAW']) {
+        const l = LANES.find((x) => x.id === id);
+        assert.ok(l, id + ' is not registered');
+        const st = l.make('frac');
+        const tree = st instanceof LOGN.BPlusTree ? st : st.t;
+        const sets = [], dels = [];
+        tree.set = (k, v) => { sets.push(k); return LOGN.BPlusTree.prototype.set.call(tree, k, v); };
+        tree.delete = (k) => { dels.push(k); return LOGN.BPlusTree.prototype.delete.call(tree, k); };
+        for (let c = 0; c < 4; c++) l.run(st, IN, c * KINDS.CHUNK, sink, c);
+        assert.equal(sets.length, 4096, id);
+        assert.equal(dels.length, 4096, id);
+        const up = sets.slice().sort((a, b) => a - b);
+        assert.deepEqual(dels.slice().sort((a, b) => a - b), up, id + ' deletes other keys than it set');
+        if (id === 'BPlusTree.EDGE') {
+            assert.deepEqual(sets, up.slice().reverse(), 'EDGE sets are not falling');
+            assert.deepEqual(dels, up, 'EDGE deletes are not rising');
+        } else {
+            for (const a of [up, up.slice().reverse()]) {
+                assert.notDeepEqual(sets, a, 'SAW sets in key order');
+                assert.notDeepEqual(dels, a, 'SAW deletes in key order');
+            }
+            assert.notDeepEqual(dels, sets, 'SAW deletes in the order it set');
+        }
+    }
 });
 
 // ---- static: the twin rule (v1.6.0) -------------------------------------------------
@@ -626,8 +825,9 @@ test('twin: twinVerdict is scav <= twinScav + ZERO (2), tighter than the k-budge
 
 // ---- static: the PerfGate scenario registry (TEXT gate; the file is read, never imported) ----
 // The QuadHeap perf scenarios are registered at the END of the PerfGate `scenarios: [ ... ]` array,
-// after every earlier scenario, in this order. Read as text: importing PerfGate.test.mjs would run it.
-test('PerfGate: the scenarios array registers exactly 75 unique identifiers, ending quadPushPopChurn, quadChangeKeyChurn, quadReadMix', () => {
+// after every other scenario, in this order; the six BPlusTree ones stand right before them. Read as
+// text: importing PerfGate.test.mjs would run it.
+test('PerfGate: the scenarios array registers exactly 81 unique names, the BPlusTree and QuadHeap ones last', () => {
     const src = fs.readFileSync(path.join(HERE, 'PerfGate.test.mjs'), 'utf8');
     const open = 'scenarios: [';
     const close = '].map(chunked)';
@@ -642,8 +842,10 @@ test('PerfGate: the scenarios array registers exactly 75 unique identifiers, end
     const names = body.split(',').map((x) => x.trim()).filter((x) => x.length > 0);
     for (const n of names) assert.match(n, /^[A-Za-z_$][A-Za-z0-9_$]*$/, 'not a bare identifier: ' + JSON.stringify(n));
     assert.equal(new Set(names).size, names.length, 'a scenario is registered twice');
-    assert.equal(names.length, 75, 'scenario count (last: ' + names[names.length - 1] + ')');
+    assert.equal(names.length, 81, 'scenario count (last: ' + names[names.length - 1] + ')');
     assert.deepEqual(names.slice(-3), ['quadPushPopChurn', 'quadChangeKeyChurn', 'quadReadMix']);
+    assert.deepEqual(names.slice(-9, -3), ['bpGetChurn', 'bpSetChurn', 'bpDeleteChurn', 'bpSawChurn', 'bpEdgeChurn',
+        'bpOrderMix'], 'the BPlusTree scenarios');
 });
 
 // ---- static: the G-EXIT record agrees with the registry ---------------------------

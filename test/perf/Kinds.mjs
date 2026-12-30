@@ -3,8 +3,8 @@
  *
  * The 1.3.0 perf + torture gates fed every op a `& 0xffff` Smi, so no double ever
  * crossed a call and the boxing defects (F3 / F4 / F7-F11) were invisible. This
- * file is the gate that CAN see a box: it drives EVERY public hot op of ALL 19
- * members with inputs from a Float64Array of the non-Smi KINDS the audit named,
+ * file is the gate that CAN see a box: it drives EVERY public hot op of ALL 22
+ * classes with inputs from a Float64Array of the non-Smi KINDS the audit named,
  * counts minor GCs (scavenges) over a long window under a PINNED new-space, and
  * compares against a per-shard SELF-CALIBRATED budget derived from a
  * one-HeapNumber-per-op teeth re-measured before AND after the lanes.
@@ -36,7 +36,7 @@ import {
     BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap,
     SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D,
     SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree,
-    LinkCutTree, EulerTourTree,
+    LinkCutTree, EulerTourTree, BPlusTree,
 } from '../../LogN.js';
 
 // --- constants (G2) ---------------------------------------------------------
@@ -221,6 +221,15 @@ function mapLanes(name, Cls, group, ops, seed) {
     const kOf = { get: 1, has: 1, set: 1, successor: 2, predecessor: 2, rank: 1, select: 1, delete: 1 };
     return ops.map((op) => ({ id: name + '.' + op, io: 'doubleIO', k: kOf[op], group, make: mk, run: table[op] }));
 }
+
+// ---- BPlusTree: the lanes beyond mapLanes ----
+// The lanes that must read their k boxes in the ni- shard, no more and no fewer (exactVerdict).
+const BPT_EXACT = ['BPlusTree.set', 'BPlusTree.delete', 'BPlusTree.has', 'BPlusTree.rank'];
+// SAW and EDGE: one op is one set or one delete, and a cycle is 2 x INLEN ops that fill a tree of
+// exactly INLEN entries and empty it again.
+const BPT_CYCLE_MASK = 2 * INLEN - 1;
+// An odd step visits every index of IN once, in an order other than the one it was filled in.
+const BPT_SAW_STEP = 1597;
 
 // ===========================================================================
 // the lane registry (G4): every member x its public hot ops x kinds
@@ -678,6 +687,64 @@ const RAW_LANES = [
         sink[si & SINKMASK] = a;
       } },
 
+    // ---- BPlusTree ----
+    // The 8 ordered-map lanes store the Smi index as the value. The two /dv lanes store a kind value, so a
+    // `set` takes two doubles and a `get` hands one back. SAW and EDGE start from an empty tree and are the
+    // lanes that split, share, fuse and move the root: SAW sets in one hashed order and deletes in another;
+    // EDGE sets falling keys (every insert at the front) and deletes rising ones (the first leaf drains).
+    // Harness.test.mjs counts the calls each lane makes.
+    ...mapLanes('BPlusTree', BPlusTree, 'bplus',
+        ['get', 'has', 'set', 'delete', 'successor', 'predecessor', 'rank', 'select'])
+        .map((l) => (BPT_EXACT.indexOf(l.id) !== -1 ? { ...l, exact: true } : l)),
+    { id: 'BPlusTree.set/dv', io: 'doubleIO', group: 'bplus', exact: true, make: (k) => orderedMapKeyed(BPlusTree, k),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            t.set(IN[k & INMASK], IN[(k + 1) & INMASK]);
+            a += (k & INMASK);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'BPlusTree.get/dv', io: 'doubleIO', group: 'bplus',
+      make: (k) => {
+        const t = new BPlusTree(KCAP);
+        const v = makeInputs(k);
+        for (let i = 0; i < INLEN; i++) t.set(v[i], v[(i + 1) & INMASK]);
+        return t;
+      },
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const k = (base + j) | 0;
+            const v = t.get(IN[k & INMASK]);
+            a += (v === undefined ? 0 : v);
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'BPlusTree.SAW', io: 'doubleIO', group: 'bplus', exact: true, make: () => new BPlusTree(INLEN),
+      run: (t, IN, base, sink, si) => {
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const p = (base + j) & BPT_CYCLE_MASK;
+            if (p < INLEN) t.set(IN[p], p);
+            else if (t.delete(IN[Math.imul(p, BPT_SAW_STEP) & INMASK])) a += 1;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+    { id: 'BPlusTree.EDGE', io: 'doubleIO', group: 'bplus', exact: true,
+      make: (k) => ({ t: new BPlusTree(INLEN), up: makeInputs(k).sort() }),
+      run: (st, IN, base, sink, si) => {
+        const t = st.t, up = st.up;
+        let a = 0;
+        for (let j = 0; j < CHUNK; j++) {
+            const p = (base + j) & BPT_CYCLE_MASK;
+            if (p < INLEN) t.set(up[INMASK - p], p);
+            else if (t.delete(up[p & INMASK])) a += 1;
+        }
+        sink[si & SINKMASK] = a;
+      } },
+
     // ---- QuadHeap (v1.6.0; the standalone 4-ary preset of BinaryHeap, same surface) ----
     // Seven lanes, each its OWN closure literal with the io and run body of its BinaryHeap lane and a
     // `twin` naming that lane (Harness.test.mjs pins the mirror statically). Group 'binheap', so a lane and
@@ -786,8 +853,12 @@ const SIG = {
     'LCT.cut/link/gcd': [0, 'none'], 'LCT.evert/gcd': [0, 'none'],
     'ETT.setValue/gcd': [1, 'none'], 'ETT.subtreeAggregate/gcd': [0, 'gcd'], 'ETT.componentAggregate/gcd': [0, 'gcd'],
     'ETT.cut/link/gcd': [0, 'none'],
+    // BPlusTree beyond the ordered-map ops: set/dv takes two kind values, get/dv takes one and returns one;
+    // a SAW / EDGE op is one set or one delete of a kind key.
+    'BPlusTree.set/dv': [2, 'none'], 'BPlusTree.get/dv': [1, 'idv'],
+    'BPlusTree.SAW': [1, 'none'], 'BPlusTree.EDGE': [1, 'none'],
 };
-// map lanes (Treap / Scapegoat / SkipList / SplayTree / SortedArray) share a signature by op.
+// map lanes (Treap / Scapegoat / SkipList / SplayTree / SortedArray / BPlusTree) share a signature by op.
 const MAP_SIG = { get: [1, 'none'], has: [1, 'none'], set: [1, 'none'], delete: [1, 'none'], successor: [1, 'idv'], predecessor: [1, 'idv'], rank: [1, 'none'], select: [0, 'idv'] };
 function sigOf(lane) {
     if (SIG[lane.id]) return SIG[lane.id];
@@ -852,6 +923,18 @@ export function twinVerdict(scav, twinScav) {
     return scav <= twinScav + ZERO_BUDGET;
 }
 
+// --- exact rule ---------------------------------------------------------------
+// A lane that declares `exact: true` must read its k boxes in the ni- shard, no more AND no fewer:
+// (k - 0.5) x B <= scav <= (k + 0.5) x B. The k-budget is only an upper limit, so a lane whose call was
+// inlined after all, or that stopped making its call, reads 0 there and stays green; this rule is red.
+// PURE, and it FAILS CLOSED: a value that is not a finite number, k < 1 or B <= 0 is never a pass.
+export function exactVerdict(scav, k, B) {
+    if (typeof scav !== 'number' || typeof k !== 'number' || typeof B !== 'number') return false;
+    if (!Number.isFinite(scav) || !Number.isFinite(k) || !Number.isFinite(B)) return false;
+    if (k < 1 || B <= 0) return false;
+    return scav >= (k - 0.5) * B && scav <= (k + 0.5) * B;
+}
+
 // BOUNDARY (nit a): the DEFAULT normal-shard budget is ZERO. A lane earns the k-budget in
 // the normal shard ONLY by appearing here (it boxes a legitimate boundary amount even in
 // a normal process); everything else -- including any NEW lane -- is gated at ZERO, so a
@@ -900,6 +983,9 @@ export const BOUNDARY = new Set([
     // lanes do (gated at ZERO).
     'SegmentTree.update/gcd', 'SegmentTree.query/gcf', 'SegmentTree2D.query/gcd', 'SegmentTree2D.update/gcd',
     'PST.query/gcd', 'PST.update/gcd', 'LCT.pathAggregate(u,v)/gcd', 'ETT.subtreeAggregate/gcd',
+    // The BPlusTree lanes that hand a non-Smi `number | undefined` back. `get` itself stays out: its lane
+    // stores Smi values and reads 0. The writes, `has`, `rank`, SAW and EDGE are gated at ZERO.
+    'BPlusTree.get/dv', 'BPlusTree.successor', 'BPlusTree.predecessor', 'BPlusTree.select',
 ]);
 // Removed (stage-G QA item 4): SegmentTree.query/gcd ([0,none]), LCT.findRoot / cut/link /
 // connected ([0,none]) all have k=0 for EVERY kind and shard, so being in BOUNDARY changed
@@ -1005,7 +1091,7 @@ const MEASURE_FLAGS = ['--max-semi-space-size=4', '--min-semi-space-size=4', '--
     '--no-allocation-site-pretenuring'];
 const GROUPS = ['binheap', 'fenwick', 'fenwick2d', 'seg', 'seg2d', 'pst', 'treap',
     'scapegoat', 'skiplist', 'splay', 'sortedarray', 'minmax', 'binomial', 'pairing',
-    'fib', 'mst', 'wt', 'cartesian', 'lct', 'ett'];
+    'fib', 'mst', 'wt', 'cartesian', 'lct', 'ett', 'bplus'];
 // Groups that run their own normal + ni- child but NOT the p30 shard: the N2-warmed twin and the gcd fold.
 const EXTRA_GROUPS = ['lct-n2', 'gcd-seg', 'gcd-seg2d', 'gcd-pst', 'gcd-lct', 'gcd-ett'];
 
