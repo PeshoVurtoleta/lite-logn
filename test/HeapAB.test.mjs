@@ -42,6 +42,7 @@ import {
     gitShow, assertSha256, stage, isMain,
 } from './tools/HeapAB.mjs';
 import { cutBuild } from './tools/CutBuild.mjs';
+import { oldForEachDoc } from './tools/ForEachDoc.mjs';
 import { BinaryHeap as LiveBinaryHeap, QuadHeap as LiveQuadHeap } from '../LogN.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -688,17 +689,20 @@ test('R8 the child run without its required flag exits 2 (and its own flags exit
 // build the A/B measured; they do not move. The live regions differ from them in the static method
 // `build` only (its length check), so the live file has constants of its own, here:
 //   *_LIVE_SHA256  the whole live class region
-//   *_REST_SHA256  the region without `build` and its doc comment (cutBuild): the same in C and live
+//   *_REST_SHA256  the region without `build` and its doc comment (cutBuild), with the two comment passages of
+//                  2026-12-30 in their old wording (oldForEachDoc): the same in C and live
 // Rule Q5 is unchanged: ANY later red of these rows, the row that pins only the LIVE constants included,
 // is Rule Q5 again: re-run the A/B or get a new maintainer ruling, never an edit of a constant alone.
 // The one exception, ruled 2026-12-27 (decisions/0023 amendment), covers this change of `build` only:
 // no A/B was run for it, because the A/B never calls `build` and every byte outside it is C's.
+// A second one, ruled 2026-12-30 (decisions/0023, FE-DOC), covers two comment passages per class, no code.
 const LIVE_SRC = readFileSync(LIVE_URL, 'utf8');
-const BH_LIVE_SHA256 = 'af296ec7ae96250beb82c11ee548a4260574695e3985ac932e0def3be30509c3';
-const QH_LIVE_SHA256 = '50f43f8ce7c4ce548b52deab215e7762fd623059089cd1face68e747936effb1';
+const BH_LIVE_SHA256 = '194ce00c7dfdf73ce047aec8557bc07c22aa731bf1eccee507e79251b8a152f4';
+const QH_LIVE_SHA256 = '9e631a55c38be46425b4d40a73ca48bfa61acfe26168a6c3c5653d89022e84da';
 const BH_REST_SHA256 = 'b112cf59e4d976720703c485e9723e3f66a14206e823b596f054a4f41edd2f04';
 const QH_REST_SHA256 = 'a7f0327cd7e6cbe93a49f5522df2008049537496e0a7bdb2ab74776eecffc32f';
-const restSha = (src, cls) => sha(cutBuild(regionOf(src, cls)).rest);
+const restText = (src, cls) => cutBuild(oldForEachDoc(regionOf(src, cls))).rest;
+const restSha = (src, cls) => sha(restText(src, cls));
 
 test('R8 (Q5) the region constants are 64-hex and distinct', () => {
     const all = [BH_REGION_SHA256, QH_REGION_SHA256, BH_LIVE_SHA256, QH_LIVE_SHA256, BH_REST_SHA256, QH_REST_SHA256];
@@ -744,7 +748,7 @@ test('R8 (Q5) must-fail: outside `build` a change moves both hashes, inside it o
         ['BinaryHeap', BH_LIVE_SHA256, BH_REST_SHA256], ['QuadHeap', QH_LIVE_SHA256, QH_REST_SHA256],
     ]) {
         const r = regionOf(LIVE_SRC, cls);
-        const wholeOf = (s) => sha(s), restOf = (s) => sha(cutBuild(s).rest);
+        const wholeOf = (s) => sha(s), restOf = (s) => sha(cutBuild(oldForEachDoc(s)).rest);
         assert.equal(wholeOf(r), live, cls);
         assert.equal(restOf(r), rest, cls);
         // the last character of a member's body, replaced
@@ -794,7 +798,7 @@ test('R8 (Q5) provenance: `git show c2d1631:LogN.js` has the two region hashes o
     assert.equal(restSha(C_TEXT, 'BinaryHeap'), BH_REST_SHA256);
     assert.equal(restSha(C_TEXT, 'QuadHeap'), QH_REST_SHA256);
     for (const cls of ['BinaryHeap', 'QuadHeap']) {
-        assert.equal(cutBuild(regionOf(LIVE_SRC, cls)).rest, cutBuild(regionOf(C_TEXT, cls)).rest, cls);
+        assert.equal(restText(LIVE_SRC, cls), restText(C_TEXT, cls), cls);
     }
 });
 

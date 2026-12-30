@@ -26,7 +26,7 @@ Minimal shared surface, implemented by every member:
 
 - `size` -- live element count.
 - `clear()` -- reset to empty (fail-closed capacity preserved).
-- iteration -- an alloc-free traversal (`forEach` and / or `[Symbol.iterator]`),
+- iteration -- a traversal (`forEach` and / or `[Symbol.iterator]`; amended 2026-12-30, see the end),
   where the member has a meaningful order to iterate.
 
 Structure-specific ops EXTEND the spine per member; they are NOT part of the
@@ -58,3 +58,10 @@ not a throwing stub.
 - **No shared surface at all.** Rejected: `size` / `clear` / iterate are
   genuinely universal and honest on every member; dropping them would cost real
   ergonomics for no honesty gain.
+
+## Amendment 2026-12-30 (`forEach` is not allocation-free)
+
+The shared surface above called iteration "an alloc-free traversal". That was wrong for both forms. An iterator
+makes an object per step. `forEach` can cost a 16-byte object for each number it passes that is not a 32-bit
+integer, unless V8 inlines the callback. The contract asks for a traversal and promises nothing about its
+allocation. The code did not change. Gate: `test/ForEachAlloc.test.mjs`.

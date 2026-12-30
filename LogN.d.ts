@@ -646,7 +646,8 @@ export class SegmentTree2D {
  * set (insert-with-shift) and delete (shift-down) via copyWithin (no temp, no spread).
  * The gated hot op is get (worst-case O(log n)); the O(n) insert is a disclosed
  * max-single-op cost, never gated. Keys and values are finite numbers (typeof-guarded
- * first). Every read allocates zero bytes; the O(n) write shifts in place (0 B/op).
+ * first). A point read that returns a key or value that is not a 32-bit integer (a fractional one,
+ * say) can cost a 16-byte object, even with one caller; the O(n) write shifts in place (0 B/op).
  */
 export class SortedArray {
     /** @param capacity exact max live entries; integer in [1, 2^31-1]. */

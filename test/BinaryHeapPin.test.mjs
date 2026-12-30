@@ -2,14 +2,17 @@
  * @zakkster/lite-logn -- BinaryHeap text pin (C3 QuadHeap program, ruling R-1: "BinaryHeap's text and
  * bytecode stay byte-identical"; this file is the TEXT half, test/LiteUtils.test.mjs section (h) the
  * bytecode half). One exception, ruled 2026-12-27 (decisions/0023 amendment): the static method `build`
- * left its 1.5.4 text when it got its length check. Every byte of the class outside `build` is still
- * the 1.5.4 text, and row (2) proves it.
+ * left its 1.5.4 text when it got its length check. A second one, ruled 2026-12-30 (same file, FE-DOC):
+ * two comment passages, of `forEach` and of the iterator. test/tools/ForEachDoc.mjs holds both wordings
+ * and puts the old one back before the rest is compared. Every other byte outside `build` is still the
+ * 1.5.4 text, and row (2) proves it.
  *
  * Tier: DETERMINISTIC. Two regions are pinned by sha256 + byte length, each cut by two anchors that
  * must occur EXACTLY once in the file (start anchor included, end anchor excluded):
  *   LogN.js    from `/** Max heap capacity:`  up to `\n/**\n * Max Fenwick length`
  *              (BH_MAX_CAPACITY + the BinaryHeap doc comment + the whole class; 1.5.4 lines 82-503)
- *              and once more WITHOUT `build` and its doc comment (test/tools/CutBuild.mjs): the "rest"
+ *              and once more WITHOUT `build` and its doc comment (test/tools/CutBuild.mjs) and with
+ *              the two passages in their old wording: the "rest"
  *   LogN.d.ts  from `/**\n * An indexed binary heap (addressable priority queue)`
  *              up to `\n/**\n * A Fenwick tree (Binary Indexed Tree)`   (1.5.4 lines 17-66)
  * Text before the start anchor and after the end anchor is free: a roster line above, a new class
@@ -44,6 +47,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cutBuild } from './tools/CutBuild.mjs';
+import { oldForEachDoc } from './tools/ForEachDoc.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 // v1.5.4. Full sha: an abbreviation could become ambiguous, a tag or a branch could move.
@@ -54,13 +58,13 @@ const SPECS = [
         file: 'LogN.js',
         start: '/** Max heap capacity:',
         end: '\n/**\n * Max Fenwick length',
-        // the LIVE region: 428 lines (1.5.4 plus the length check of `build`)
-        regionBytes: 17633,
-        regionSha256: '921d8058d7d1eefbbf0c79df6903764b264137c27531ca2eb2053aac87347e1a',
+        // the LIVE region: 432 lines (1.5.4, the length check of `build`, the two comment passages)
+        regionBytes: 17874,
+        regionSha256: '5a7f369ef89e9ebb438e621158127e58942b1cfc362e3ca13c6b40f16262eecc',
         // the region of 5df09a8: 422 lines (1.5.4 :82-503)
         pinRegionBytes: 17224,
         pinRegionSha256: 'f60e555deb4b2a63bacab3005c346585cbd51b8a18eaebf4cae856947cf3e8e5',
-        // the region without `build` (cutBuild): the same bytes in 5df09a8 and in the live file
+        // the region without `build` (cutBuild), old passages put back: the same bytes in 5df09a8 and in the live file
         restBytes: 14815,
         restSha256: '2c9ff4a3f8f8e88a3a5157b678989a8ed53c4ed4af87521a71c2717e4b7d88e9',
         // sha256 of the whole `git show 5df09a8:LogN.js`
@@ -101,9 +105,10 @@ function pinHolds(buf, spec) {
     const r = region(buf, spec);
     return r.length === spec.regionBytes && sha(r) === spec.regionSha256;
 }
-// The pinned region cut in two, as bytes (latin1: one string unit per byte). Throws when cutBuild does.
+// The pinned region, its two passages in their old wording, cut in two, as bytes (latin1: one string unit
+// per byte). Throws when oldForEachDoc or cutBuild does.
 function cutRegion(buf, spec) {
-    const c = cutBuild(region(buf, spec).toString('latin1'));
+    const c = cutBuild(oldForEachDoc(region(buf, spec).toString('latin1')));
     return { rest: Buffer.from(c.rest, 'latin1'), build: Buffer.from(c.build, 'latin1') };
 }
 // The second gate predicate (LogN.js only): the region without `build` is the pinned rest.

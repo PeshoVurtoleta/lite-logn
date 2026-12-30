@@ -460,7 +460,7 @@ BST descent touches one node per level, not a tower of links; see
 The O(n) linear-scan foil must MISS the floor. The witness ALSO prints the MAX single
 insert (the unlucky-priority rotation-chain tail): if your workload cares about the
 tail, not the mean, read that bar. `node --expose-gc test/torture.mjs` proves every hot
-op (get / set / delete / rank / select / successor / forEach / rangeIter) at 0 B/op.
+op (get / set / delete / rank / select / successor / forEach (one callback, whole numbers) / rangeIter) at 0 B/op.
 
 ---
 
@@ -589,7 +589,8 @@ splay REWRITES links on every read; see [`decisions/0010-splaytree.md`](./decisi
 over the `[2^12, 2^17]` sweep. The O(n) linear-scan foil must MISS the floor. Because it is
 amortized, the witness also prints the MAX single get (a cold deep splay) as a disclosure,
 never gated. `node --expose-gc test/torture.mjs` proves get (splays!) / working-set get /
-set / delete+re-set / successor / forEach / rangeIter at 0 B/op (the top-down splay uses the
+set / delete+re-set / successor /
+forEach (one callback, whole numbers) / rangeIter at 0 B/op (the top-down splay uses the
 slot-0 header + two scalar hands; rotations rewrite existing slot links only).
 
 ---
@@ -628,7 +629,8 @@ because a binomial popMin chases scattered forest slots; see
 [`decisions/0011-binomialheap.md`](./decisions/0011-binomialheap.md)), over the cache-resident
 `[2^11, 2^17]` sweep. The O(n) linear min-scan-and-splice foil must MISS the floor. WORST-case
 member (push / popMin / meld all worst-case), so NO max-single-op line. `node --expose-gc
-test/torture.mjs` proves push / popMin / meld / arena-churn / forEach at 0 B/op, and asserts
+test/torture.mjs` proves push / popMin / meld / arena-churn /
+forEach (one callback, whole numbers) at 0 B/op, and asserts
 conservation ACROSS MELD -- nodes move between root lists but never between pools.
 
 ---
@@ -673,7 +675,8 @@ multi-way tree not a forest; 15-sample median 21.799; see
 `[2^11, 2^17]` sweep. The O(n) linear min-scan-and-splice foil must MISS the floor. AMORTIZED
 member: a single pop can fold a long child list, so the witness prints the MAX single popMin as a
 disclosure, never gated. `node --expose-gc test/torture.mjs` proves push / popMin / decreaseKey /
-remove / meld / arena-churn / forEach at 0 B/op (the two-pass combine is pointer-free, no temp
+remove / meld / arena-churn /
+forEach (one callback, whole numbers) at 0 B/op (the two-pass combine is pointer-free, no temp
 array), and asserts conservation ACROSS MELD and across the addressable decreaseKey / remove paths
 -- nodes move between root lists but never between pools.
 
@@ -722,7 +725,8 @@ the floor across meta-runs) -- measurement-quality only, the frozen floor + band
 AMORTIZED member: a single popMin can do an O(n) consolidation and a single decreaseKey an O(n)
 cascade, so the witness prints BOTH the MAX single popMin AND the MAX single decreaseKey as
 disclosures, never gated. `node --expose-gc test/torture.mjs` proves push / popMin / decreaseKey /
-remove / meld / arena-churn / forEach at 0 B/op (the cascade is iterative, no recursion; the degree
+remove / meld / arena-churn /
+forEach (one callback, whole numbers) at 0 B/op (the cascade is iterative, no recursion; the degree
 bucket is preallocated and cleared per call, never reallocated), and asserts conservation ACROSS MELD
 and across the addressable decreaseKey / remove paths -- nodes move between root lists but never
 between pools.

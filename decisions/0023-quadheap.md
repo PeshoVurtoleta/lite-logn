@@ -425,3 +425,19 @@ a comment or string of `build` can mislead it; the whole-region pins cover that 
 
 The D-QH2 gate, `test/QuadHeap.test.mjs` A6, is 20 throwing calls now (the new one is a bad build length)
 and 5 quiet no-ops.
+
+## Amendment 2026-12-30 (FE-DOC -- two comments per heap, no code)
+
+Ruling (maintainer). Question: "The wrong forEach comment also sits in BinaryHeap and QuadHeap, in LogN.js. Their
+class text is frozen by test pins (decisions/0023, SETTLED), comments included, and the 1.6.6 exception covered only
+`build`. May I correct four comment passages there (two per heap), with no code change, by updating the pins and
+recording a dated exception in decisions/0023?" Answer (the option chosen): "Yes, comments only (Recommended)".
+
+What changed. The comment of `forEach` called the scan allocation-free, and the comment of `[Symbol.iterator]`
+called `forEach` the alloc-free scan. Both now say what is true. No code byte of either class changed, so no A/B
+was run.
+
+How the exception is held. `test/tools/ForEachDoc.mjs` holds the old and the new text of the two passages. It puts
+the old text back, and the result without `build` is still 5df09a8 for BinaryHeap and c2d1631 for both heaps. The
+hashes of the live regions moved; the hashes of the regions without `build` did not. Scope: these four passages
+only. Rule Q5 stands.

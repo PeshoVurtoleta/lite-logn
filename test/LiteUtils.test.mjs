@@ -1,7 +1,7 @@
 /**
  * @zakkster/lite-logn -- @zakkster/lite-utils 1.4.1 integration (exact devDependency).
  *
- * (a) resolver: version pin + fail-closed; (b) sha256 pins of the six scripts this package uses
+ * (a) resolver: version pin + fail-closed; (b) sha256 pins of the seven scripts this package uses
  * (+ a one-byte teeth row); (c) bytecode-budget --self-test; (d) THE GATE: bytecode-budget --max on
  * test/v8/drv-hot.mjs; (e) teeth: max = measured - 1 exits 1 (OVER) per function; (f) revert check:
  * the frozen 1.5.1 build (9eb484c, _lcgNext = 36 bytes) must exit 1; (g) import-audit gate + control:
@@ -55,6 +55,7 @@ const PINS = {
     'allocation-diff.sh': '1f143332f0e79b0b524685c65c225365465d84d5a9ec6912dcae3e86989bd2d0',
     'import-audit.sh': 'b52adee78c0eefe8937ea0248046e2abe9b1f0164f8c7e5797bde24ff9e28f25',
     'code-size-diff.sh': '8539ac0fdf3de2e884a49bfd2015366106d5ab9d37f575fd9fdcd86e504cd5a8',
+    'alloc-per-op.mjs': '4c16982b7082436da4d7c1218fe4944504ead891b4181e1dca568061333ebd09',
 };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
