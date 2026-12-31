@@ -10,8 +10,9 @@
  *     the floor is inclusive, and every malformed input throws;
  *   - the tool refuses extra arguments before it measures, imports the gated kernels from
  *     ../witness.mjs and defines none of its own;
- *   - witness.mjs exports the kernels, and its registry is the 26 rows of the gate: the last row is
- *     QuadHeap.pop, run by the calibrated kernel on the band the calibration printed.
+ *   - witness.mjs exports the kernels, and its registry is the 27 rows of the gate: row 25 (from 0) is
+ *     QuadHeap.pop, run by the calibrated kernel on the band the calibration printed. The row after it,
+ *     BPlusTree.get, has its own tool and its own tests (test/TreeCalib.test.mjs).
  * The tool is spawned ONCE, on its refusal path only (an extra argument): nothing is measured by it.
  */
 
@@ -448,24 +449,24 @@ test('witness.mjs exports the pop kernels and sweeps the gate itself uses', () =
     assert.equal(MEMBERS[0].xOf, undefined, 'BinaryHeap.pop fits on the default log2 axis');
 });
 
-test('B5: MEMBERS is the 26 rows of the gate; the last row is QuadHeap.pop, run by the calibrated kernel on the calibrated band', () => {
-    assert.equal(MEMBERS.length, 26);
-    const last = MEMBERS[MEMBERS.length - 1];
-    assert.equal(last.name, 'QuadHeap', 'the QuadHeap row is appended LAST (the 25 prior rows keep their order)');
-    assert.equal(last.op, 'pop');
-    assert.equal(last.run, measureQuadPop, 'the calibrated kernel IS the gated QuadHeap.pop kernel');
+test('B5: MEMBERS is the 27 rows of the gate; row 25 is QuadHeap.pop, run by the calibrated kernel on its band', () => {
+    assert.equal(MEMBERS.length, 27);
+    const row = MEMBERS[25];
+    assert.equal(row.name, 'QuadHeap', 'the 25 rows before it keep their order, BPlusTree.get comes after it');
+    assert.equal(row.op, 'pop');
+    assert.equal(row.run, measureQuadPop, 'the calibrated kernel IS the gated QuadHeap.pop kernel');
     assert.equal(MEMBERS.filter((m) => m.run === measureQuadPop).length, 1, 'exactly one MEMBERS row runs measureQuadPop');
     assert.equal(MEMBERS.filter((m) => m.name === 'QuadHeap').length, 1, 'exactly one QuadHeap row');
-    assert.equal(last.r2Floor, 0.958, 'the shared R^2 floor, as a literal');
-    assert.equal(last.r2Floor, BINARYHEAP_R2_FLOOR);
-    assert.equal(last.sweep, POP_SWEEP, 'the sweep the tool calibrated on');
-    assert.equal(last.foilSweep, FOIL_SWEEP);
-    assert.equal(last.foil, measureFoil);
-    assert.equal(last.foilName, MEMBERS[0].foilName, 'the same foil label as the BinaryHeap.pop row');
-    assert.equal(last.fitRuns, undefined, 'a single-fit row: the shape the tool calibrated');
-    assert.equal(last.xOf, undefined, 'fits on the default log2 axis');
-    assert.equal(last.slopeLo, 5.33, 'the band low the calibration printed');
-    assert.equal(last.slopeHi, 12.43, 'the band high the calibration printed');
+    assert.equal(row.r2Floor, 0.958, 'the shared R^2 floor, as a literal');
+    assert.equal(row.r2Floor, BINARYHEAP_R2_FLOOR);
+    assert.equal(row.sweep, POP_SWEEP, 'the sweep the tool calibrated on');
+    assert.equal(row.foilSweep, FOIL_SWEEP);
+    assert.equal(row.foil, measureFoil);
+    assert.equal(row.foilName, MEMBERS[0].foilName, 'the same foil label as the BinaryHeap.pop row');
+    assert.equal(row.fitRuns, undefined, 'a single-fit row: the shape the tool calibrated');
+    assert.equal(row.xOf, undefined, 'fits on the default log2 axis');
+    assert.equal(row.slopeLo, 5.33, 'the band low the calibration printed');
+    assert.equal(row.slopeHi, 12.43, 'the band high the calibration printed');
     assert.equal(WITNESS.QUADHEAP_POP_SLOPE_LO, 5.33, 'the exported band low');
     assert.equal(WITNESS.QUADHEAP_POP_SLOPE_HI, 12.43, 'the exported band high');
 });

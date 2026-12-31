@@ -29,9 +29,11 @@ import assert from 'node:assert/strict';
 import {
     D1, D2, D3, D4, D5, D6, D7, D8, traceHash, vacuityCheck,
     memberBytes, theoreticalMinPerLive, makeSubject, makeOpKernel, churnNs, FOILS, foilRowKeys,
+    buildOrderNs, orderedNs, ORDER_SENSITIVE,
 } from '../benchmark/Dimensions.mjs';
 import {
-    SUBJECTS, OP_ROWS, DIMENSIONS, NA, RATIONALE, counterFoilFor, cells, PRESET_OF, rowOwner,
+    SUBJECTS, OP_ROWS, DIMENSIONS, NA, RATIONALE, counterFoilFor, cells, PRESET_OF, rowOwner, baselineFor,
+    supportsWorkload,
 } from '../benchmark/Matrix.mjs';
 import {
     stats, bootstrapCI, mannWhitney, subtractOverhead, calibrateOverheadNs, median,
@@ -54,7 +56,9 @@ import {
     MEMBERS as WITNESS_MEMBERS, BINARYHEAP_R2_FLOOR, BINARYHEAP_SLOPE_LO, BINARYHEAP_SLOPE_HI,
 } from './witness.mjs';
 import * as WITNESS from './witness.mjs';
-import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import * as LOGN from '../LogN.js';
+import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree,
+    BPlusTree } from '../LogN.js';
 import { readFileSync } from 'node:fs';
 
 const SEED = 0x9e3779b1 >>> 0;
@@ -76,7 +80,8 @@ const SYNC = { D1, D2, D3, D4, D7, D8 };
 const ASYNC = { D5, D6 };
 
 /** Op-row count per member (the gated D1 witness rows). */
-const OPS_PER_MEMBER = { BinaryHeap: 2, Fenwick: 2, SegmentTree: 2, SkipList: 2, Treap: 1, Scapegoat: 1, MinMaxHeap: 1, SplayTree: 1, BinomialHeap: 1, PairingHeap: 1, FibonacciHeap: 1, Fenwick2D: 2, SegmentTree2D: 2, SortedArray: 1, PersistentSegTree: 1, MergeSortTree: 1, WaveletTree: 1, CartesianTree: 1, LinkCutTree: 1, EulerTourTree: 1 };
+const OPS_PER_MEMBER = { BinaryHeap: 2, Fenwick: 2, SegmentTree: 2, SkipList: 2, Treap: 1, Scapegoat: 1, MinMaxHeap: 1, SplayTree: 1, BinomialHeap: 1, PairingHeap: 1, FibonacciHeap: 1, Fenwick2D: 2, SegmentTree2D: 2, SortedArray: 1, PersistentSegTree: 1, MergeSortTree: 1, WaveletTree: 1, CartesianTree: 1, LinkCutTree: 1, EulerTourTree: 1,
+    BPlusTree: 1 };
 
 for (const member of SUBJECTS) {
     test('anti-vacuity: ' + member + ' D1/D2/D3/D4/D7/D8 return positive numbers', () => {
@@ -135,7 +140,8 @@ for (const member of SUBJECTS) {
         assert.equal(r.keyTypes.string, NA, member + ' string key must be the NA string');
         assert.equal(r.keyTypes.object, NA, member + ' object key must be the NA string');
         assert.notEqual(r.keyTypes.string, 0, member + ' string key must never be 0');
-        if (member === 'BinaryHeap' || member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'MinMaxHeap' || member === 'SplayTree' || member === 'BinomialHeap' || member === 'PairingHeap' || member === 'FibonacciHeap') {
+        if (member === 'BinaryHeap' || member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'MinMaxHeap' || member === 'SplayTree' || member === 'BinomialHeap' || member === 'PairingHeap' || member === 'FibonacciHeap' ||
+            member === 'BPlusTree') {
             assert.equal(typeof r.insertionOrder, 'object', member + ' insertion order must be measured');
             assert.ok(r.insertionOrder.adversarial > 0, member + ' adversarial order must be positive');
         } else {
@@ -147,7 +153,8 @@ for (const member of SUBJECTS) {
     test('D8: ' + member + ' ordered workload is the NA string unless an ordered map (never 0)', () => {
         const r = D8(member, OPTS.D8);
         assert.ok(r.churn.nsPerOp > 0, member + ' churn must be positive');
-        if (member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'SplayTree' || member === 'SortedArray') {
+        if (member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'SplayTree' || member === 'SortedArray' ||
+            member === 'BPlusTree') {
             assert.equal(typeof r.ordered, 'object', member + ' ordered workload must be measured');
             assert.ok(r.ordered.successorNsPerOp > 0 && r.ordered.rangeScanNsPerKey > 0);
         } else {
@@ -180,7 +187,7 @@ for (const member of SUBJECTS) {
     });
 }
 
-test('structure: D1 emits exactly the 26 gated witness op-rows across the 20 members', () => {
+test('structure: D1 emits exactly the 27 gated witness op-rows across the 21 members', () => {
     let total = 0;
     const rowKeys = [];
     for (const m of SUBJECTS) {
@@ -188,7 +195,7 @@ test('structure: D1 emits exactly the 26 gated witness op-rows across the 20 mem
         total += r.ops.length;
         for (const o of r.ops) rowKeys.push(o.row);
     }
-    assert.equal(total, 26, 'D1 must emit exactly 26 gated op-rows');
+    assert.equal(total, 27, 'D1 must emit exactly 27 gated op-rows');
     assert.deepEqual(rowKeys, OP_ROWS, 'the emitted op-rows must equal Matrix.OP_ROWS');
 });
 
@@ -216,7 +223,9 @@ test('structure: rowOwner / PRESET_OF -- presets belong to a member, never a sub
         assert.ok(!SUBJECTS.includes(k), 'preset ' + k + ' must not be a subject');
     }
     assert.equal(PRESET_OF.QuadHeap, 'BinaryHeap');
-    assert.equal(SUBJECTS.length, 20);
+    assert.equal(SUBJECTS.length, 21);
+    assert.equal(SUBJECTS[20], 'BPlusTree', 'the newest member is last');
+    assert.equal(OP_ROWS[26], 'BPlusTree.get', 'its row is last');
     for (const bad of ['Nope.pop', 'constructor.pop', '__proto__.pop', 'toString.pop', 'BinaryHeap', 'BinaryHeap.', '.pop', '', '.',
         undefined, null, 7, {}, ['BinaryHeap.pop']]) {
         assert.throws(() => rowOwner(bad), /\[bench\]/, 'rowOwner must throw for ' + String(bad));
@@ -287,15 +296,18 @@ test('report: row labels printed from o.row are the row keys, for every OP_ROWS 
     assert.ok(!quad.includes('<td>BinaryHeap.pop</td>'), 'the member.op label must not be printed when row differs');
 });
 
-test('structure: the FOILS registry is the 26 gated rows + the SkipList counter-foil (27 keys); cells() is 20 x 8 = 160', () => {
+test('structure: the FOILS registry is the 27 gated rows + the SkipList counter-foil (28 keys); cells() is 21 x 8 = 168', () => {
     assert.deepEqual(foilRowKeys(), OP_ROWS, 'FOILS gated rows must equal OP_ROWS');
     for (const k of OP_ROWS) assert.ok(FOILS[k] && typeof FOILS[k].run === 'function', k + ' must carry a kernel');
     assert.ok(FOILS['SkipList.counter'] && FOILS['SkipList.counter'].kind === 'counter-foil',
         'the SkipList counter-foil must be registered');
-    assert.equal(Object.keys(FOILS).length, OP_ROWS.length + 1, 'FOILS = 26 gated rows + 1 counter-foil');
-    assert.equal(Object.keys(FOILS).length, 27, 'FOILS = 26 gated rows + 1 counter-foil = 27 keys');
-    assert.equal(cells().length, SUBJECTS.length * DIMENSIONS.length, 'matrix must be 20 x 8 = 160 cells');
-    assert.equal(cells().length, 160);
+    assert.equal(Object.keys(FOILS).length, OP_ROWS.length + 1, 'FOILS = 27 gated rows + 1 counter-foil');
+    assert.equal(Object.keys(FOILS).length, 28, 'FOILS = 27 gated rows + 1 counter-foil = 28 keys');
+    assert.equal(cells().length, SUBJECTS.length * DIMENSIONS.length, 'matrix must be 21 x 8 = 168 cells');
+    assert.equal(cells().length, 168);
+    for (const m of SUBJECTS) for (const d of DIMENSIONS) {
+        assert.equal(typeof baselineFor(m, d), 'string', m + '/' + d + ' names its baseline, or n/a');
+    }
 });
 
 test('D1 foil path (exercised once, cheaply): the O(n) foil LEAVES the log line', () => {
@@ -316,7 +328,7 @@ test('D1 foil path (exercised once, cheaply): the O(n) foil LEAVES the log line'
 // only 2 or 3 points is nearly-always R^2 ~ 1 regardless of the underlying shape (a
 // line is trivially perfectly determined by too few points), which would make this
 // assertion vacuously pass on ANY foil, defeating the whole point of the check.
-test('D1 foil departure (all 26 gated op-rows): every foil genuinely MISSES the R^2 floor', () => {
+test('D1 foil departure (all 27 gated op-rows): every foil genuinely MISSES the R^2 floor', () => {
     let checked = 0;
     for (const member of SUBJECTS) {
         const r = D1(member, { seed: SEED, points: 5, foil: true });
@@ -328,7 +340,7 @@ test('D1 foil departure (all 26 gated op-rows): every foil genuinely MISSES the 
             checked++;
         }
     }
-    assert.equal(checked, 26, 'must have checked all 26 gated op-rows for foil departure');
+    assert.equal(checked, 27, 'must have checked all 27 gated op-rows for foil departure');
 });
 
 test('vacuityCheck has teeth: an impossible 0 in _check throws', () => {
@@ -362,7 +374,7 @@ test('fall-through THROWS: every per-member dispatch site rejects an unknown mem
     }
 });
 
-test('RATIONALE: all 18 members carry a FAIR-ALREADY verdict; only SkipList names a counter-foil', () => {
+test('RATIONALE: all 21 members carry a FAIR-ALREADY verdict; only SkipList names a counter-foil', () => {
     for (const m of SUBJECTS) {
         const r = RATIONALE[m];
         assert.ok(r, m + ' must have a rationale');
@@ -488,7 +500,7 @@ const BENCH_SRC = readFileSync(new URL('../benchmark/Bench.mjs', import.meta.url
 const METHODOLOGY_SRC = readFileSync(new URL('../benchmark/METHODOLOGY.md', import.meta.url), 'utf8');
 const PROVE_RE = /prove|proof|proven/i;
 
-test('#1 witness gate UNCHANGED: R^2 floor 0.958, BinaryHeap band [5.76,13.44], QuadHeap.pop band [5.33,12.43], MEMBERS.length 26', () => {
+test('#1 witness gate UNCHANGED: R^2 floor 0.958, BinaryHeap band [5.76,13.44], QuadHeap.pop band [5.33,12.43], MEMBERS.length 27', () => {
     // The frozen O(log n) witness gate (test/witness.mjs, D-02) is the family anchor; the
     // re-adopt must never loosen or re-center it. A mutation to any of these constants BITES.
     assert.equal(BINARYHEAP_R2_FLOOR, 0.958, 'the frozen R^2 floor');
@@ -496,7 +508,8 @@ test('#1 witness gate UNCHANGED: R^2 floor 0.958, BinaryHeap band [5.76,13.44], 
     assert.equal(BINARYHEAP_SLOPE_HI, 13.44, 'the frozen BinaryHeap slope band high');
     assert.equal(WITNESS.QUADHEAP_POP_SLOPE_LO, 5.33, 'the calibrated QuadHeap.pop slope band low');
     assert.equal(WITNESS.QUADHEAP_POP_SLOPE_HI, 12.43, 'the calibrated QuadHeap.pop slope band high');
-    assert.equal(WITNESS_MEMBERS.length, 26, 'the 26 gated witness op-rows (25 prior + QuadHeap.pop)');
+    // BPlusTree.get's own band is held by test/TreeCalib.test.mjs.
+    assert.equal(WITNESS_MEMBERS.length, 27, 'the 27 gated witness op-rows (26 prior + BPlusTree.get)');
 });
 
 test('#1 witness IDENTITY: lite-logn is O(log n), never relabelled O(1)/throughput-invariant', () => {
@@ -517,7 +530,7 @@ test('#1 witness IDENTITY: lite-logn is O(log n), never relabelled O(1)/throughp
         'the Template smoke manifest must declare the O(log n) witness flavor');
 });
 
-test('#2 OP_CLASS: covers the 26 witness rows; SkipList/Treap EXPECTED; Scapegoat get WORST + set/delete AMORTIZED; SplayTree get/set/delete AMORTIZED; MinMaxHeap WORST; BinomialHeap push AMORTIZED + popMin/meld WORST; PairingHeap + FibonacciHeap popMin/decreaseKey/remove AMORTIZED; MergeSortTree countLE O(log^2 n); WaveletTree quantile + CartesianTree rangeMinIndex O(log n); no op painted O(1)', () => {
+test('#2 OP_CLASS: covers the 27 witness rows; SkipList/Treap EXPECTED; Scapegoat get WORST + set/delete AMORTIZED; BPlusTree get/set/delete WORST; SplayTree get/set/delete AMORTIZED; MinMaxHeap WORST; BinomialHeap push AMORTIZED + popMin/meld WORST; PairingHeap + FibonacciHeap popMin/decreaseKey/remove AMORTIZED; MergeSortTree countLE O(log^2 n); WaveletTree quantile + CartesianTree rangeMinIndex O(log n); no op painted O(1)', () => {
     // Every gated witness op-row carries an honest O(log n) class -- OR, for the 2D Fenwick2D
     // member, the honest O(log^2 n) class (a range query over TWO dimensions costs a squared log,
     // never a single log; OLOGN2_WORST keeps that price from being understated).
@@ -542,7 +555,9 @@ test('#2 OP_CLASS: covers the 26 witness rows; SkipList/Treap EXPECTED; Scapegoa
     // ALSO worst-case (a hard deterministic height bound, unlike the randomized members).
     // SortedArray.get is WORST-case O(log n) too: a DETERMINISTIC contiguous lower-bound binary
     // search (no RNG, no amortization -- the Scapegoat.get analogue). Mislabelling it BITES.
-    for (const op of ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex']) {
+    // BPlusTree's set and delete are worst-case like its get: a fixed number of rows per level, no rebuild to spread.
+    for (const op of ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex',
+        'BPlusTree.get', 'BPlusTree.set', 'BPlusTree.delete']) {
         assert.equal(OP_CLASS[op], OLOGN_WORST, op + ' must be the WORST-case O(log n) class string');
     }
     // Scapegoat's DETERMINISTIC set/delete pay for the worst-case get with an occasional rebuild
@@ -588,7 +603,8 @@ test('#2 OP_CLASS: covers the 26 witness rows; SkipList/Treap EXPECTED; Scapegoa
     // Full-teeth partition: every OP_CLASS key is accounted for by EXACTLY one of the four
     // lists below (worst union expected union amortized union log2 == all keys, disjoint) -- a
     // new/renamed op not wired into any list here would otherwise pass unnoticed.
-    const worstOps = ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex'];
+    const worstOps = ['BinaryHeap.push', 'BinaryHeap.pop', 'QuadHeap.pop', 'Fenwick.update', 'Fenwick.prefix', 'SegmentTree.update', 'SegmentTree.query', 'Scapegoat.get', 'MinMaxHeap.push', 'MinMaxHeap.popMin', 'MinMaxHeap.popMax', 'BinomialHeap.popMin', 'BinomialHeap.meld', 'SortedArray.get', 'PersistentSegTree.query', 'PersistentSegTree.update', 'WaveletTree.quantile', 'CartesianTree.rangeMinIndex',
+        'BPlusTree.get', 'BPlusTree.set', 'BPlusTree.delete'];
     const expectedOps = ['SkipList.get', 'SkipList.set', 'SkipList.delete', 'Treap.get', 'Treap.set', 'Treap.delete', 'EulerTourTree.subtreeAggregate'];
     const amortizedOps = ['Scapegoat.set', 'Scapegoat.delete', 'SplayTree.get', 'SplayTree.set', 'SplayTree.delete', 'BinomialHeap.push', 'PairingHeap.popMin', 'PairingHeap.decreaseKey', 'PairingHeap.remove', 'FibonacciHeap.popMin', 'FibonacciHeap.decreaseKey', 'FibonacciHeap.remove', 'LinkCutTree.pathAggregate'];
     const log2Ops = ['Fenwick2D.update', 'Fenwick2D.rectSum', 'SegmentTree2D.update', 'SegmentTree2D.query', 'MergeSortTree.countLE'];
@@ -596,12 +612,12 @@ test('#2 OP_CLASS: covers the 26 witness rows; SkipList/Treap EXPECTED; Scapegoa
         'every OP_CLASS key must be asserted as WORST, EXPECTED, AMORTIZED or O(log^2 n) WORST above (no silent gap)');
 });
 
-test('#3 CLEAR_WITNESS is the seventeen MUTABLE SUBJECTS (static MergeSortTree + WaveletTree + CartesianTree EXCLUDED); NodePool EXCLUDED; each has a real clear()', () => {
-    // MergeSortTree, WaveletTree and CartesianTree are SUBJECTS (20 total) but STATIC/IMMUTABLE -- no
+test('#3 CLEAR_WITNESS is the eighteen MUTABLE SUBJECTS (static MergeSortTree + WaveletTree + CartesianTree EXCLUDED); NodePool EXCLUDED; each has a real clear()', () => {
+    // MergeSortTree, WaveletTree and CartesianTree are SUBJECTS (21 total) but STATIC/IMMUTABLE -- no
     // clear(), so they are NOT clear-witnesses. The witness set is SUBJECTS minus those three static members.
     assert.deepEqual(CLEAR_WITNESS, SUBJECTS.filter((m) => m !== 'MergeSortTree' && m !== 'WaveletTree' && m !== 'CartesianTree'),
         'the clear() witness set must be the mutable SUBJECTS (SUBJECTS minus MergeSortTree + WaveletTree + CartesianTree)');
-    assert.equal(CLEAR_WITNESS.length, 17, 'exactly seventeen mutable members');
+    assert.equal(CLEAR_WITNESS.length, 18, 'exactly eighteen mutable members');
     assert.ok(!CLEAR_WITNESS.includes('MergeSortTree'), 'the static/immutable MergeSortTree is NOT a clear() witness');
     assert.ok(!CLEAR_WITNESS.includes('WaveletTree'), 'the static/immutable WaveletTree is NOT a clear() witness');
     assert.ok(!CLEAR_WITNESS.includes('CartesianTree'), 'the static/immutable CartesianTree is NOT a clear() witness');
@@ -621,7 +637,7 @@ test('#3 CLEAR_WITNESS is the seventeen MUTABLE SUBJECTS (static MergeSortTree +
     }
 });
 
-test('#3 clearWitness probe: the seventeen members reach size/content 0 + zero-alloc + reusable', () => {
+test('#3 clearWitness probe: the eighteen members reach size/content 0 + zero-alloc + reusable', () => {
     const cw = clearWitness({ n: 512, cycles: 200 });
     assert.deepEqual(cw.members, CLEAR_WITNESS);
     for (const m of CLEAR_WITNESS) {
@@ -636,7 +652,8 @@ test('#3 clearWitness probe: the seventeen members reach size/content 0 + zero-a
 });
 
 test('#3 clearWitness is NON-VACUOUS: it calls each member\'s REAL prototype clear() exactly cycles+2 times', () => {
-    const CLASSES = { BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree };
+    const CLASSES = { BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, LinkCutTree, EulerTourTree,
+        BPlusTree };
     assert.deepEqual(Object.keys(CLASSES).sort(), [...CLEAR_WITNESS].sort(),
         'the spy table must cover exactly the CLEAR_WITNESS members');
     const counts = {}; const originals = {};
@@ -649,7 +666,8 @@ test('#3 clearWitness is NON-VACUOUS: it calls each member\'s REAL prototype cle
     try {
         const cycles = 37; // odd, non-default: a coincidental match is astronomically unlikely
         const cw = clearWitness({ n: 64, cycles });
-        assert.equal(cw.members.length, 17);
+        assert.equal(cw.members.length, 18);
+        assert.equal(counts.BPlusTree, 39, 'one initial + 37 loop + 1 final');
         for (const m of CLEAR_WITNESS) {
             // EulerTourTree's constructor calls this.clear() once to fill its columns to the pristine
             // singleton-forest state (the prior members inline that reset), so its REAL-clear() count is
@@ -688,6 +706,10 @@ test('#3 retention: 1000 clear->refill cycles leave content 0 + free-list restor
             else if (m === 'PersistentSegTree') { assert.equal(obj.query(0, 0, obj.length - 1), 0, m + ' fold 0 after clear'); let cur = 0; for (let k = 0; k < obj.versionCapacity; k++) cur = obj.update(cur, k % obj.length, 1); }
             else if (m === 'LinkCutTree') { assert.equal(obj.edges, 0, m + ' edges 0 after clear (cycle ' + c + ')'); for (let k = 1; k < 512; k++) obj.link(k, (k - 1) >> 1); }
             else if (m === 'EulerTourTree') { assert.equal(obj.edges, 0, m + ' edges 0 after clear (cycle ' + c + ')'); for (let k = 1; k < 512; k++) obj.link(k, (k - 1) >> 1); }
+            else if (m === 'BPlusTree') {
+                assert.equal(obj.size, 0, m + ' size 0 after clear (cycle ' + c + ')');
+                for (let k = 0; k < 512; k++) obj.set(k, k);
+            }
             else { assert.equal(obj.query(0, obj.length - 1), 0, m + ' accumulator 0 after clear'); for (let i = 0; i < obj.length; i++) obj.update(i, 1); }
         }
         obj.clear();
@@ -699,6 +721,165 @@ test('#3 retention: 1000 clear->refill cycles leave content 0 + free-list restor
     sl.clear();
     for (let k = 0; k < 1024; k++) sl.set(k, k);
     assert.equal(sl.size, 1024, 'SkipList free-list must be fully restored after clear (refill to n)');
+});
+
+test('#3 BPlusTree footprint: memberBytes is all 12 columns, 39,124 B at capacity 1024', () => {
+    // Pools at capacity 1024 (decisions/0024, D-BP8): 129 leaf rows of 265 B, 19 node rows of 257 B, 56 B of scratch.
+    const bt = new BPlusTree(1024);
+    assert.equal(129 * 265 + 19 * 257 + 56, 39124);
+    assert.equal(memberBytes('BPlusTree', bt), 39124);
+    const columns = Object.keys(bt).filter((k) => ArrayBuffer.isView(bt[k]));
+    assert.equal(columns.length, 12, 'the columns of the class: ' + columns.join(' '));
+    const sumOf = (names) => names.reduce((s, k) => s + bt[k].byteLength, 0);
+    assert.equal(sumOf(columns), 39124, 'the typed arrays the instance holds, added up here');
+    // Control: a table that forgets any one column, the count per child for instance, reads fewer bytes.
+    for (const left of columns) assert.notEqual(sumOf(columns.filter((k) => k !== left)), 39124, 'without ' + left);
+    assert.equal(sumOf(columns.filter((k) => k !== '_nCnt')), 39124 - 19 * 64);
+    // The subject of the retention test above has one free slot more and the same pools.
+    assert.equal(memberBytes('BPlusTree', makeSubject('BPlusTree', 1024).obj), 39124);
+    // D3 reports the bytes of a tree of capacity n, not of a larger one, over a payload of 16 B per entry.
+    const d3 = D3('BPlusTree', { n: 1024 });
+    assert.deepEqual([d3.peakBackingBytes, d3.liveElements, d3.theoreticalMinPerLive], [39124, 1024, 16]);
+});
+
+/**
+ * Runs fn while `names` are counted on every class of LogN.js: { 'Class.method': calls }. dry: they do nothing.
+ * `first`, if given, gets the arguments of the first call.
+ */
+function callsByClass(names, dry, fn, first) {
+    const calls = {}, undo = [];
+    for (const cls of Object.values(LOGN)) {
+        for (const k of names) {
+            if (typeof cls !== 'function' || !Object.hasOwn(cls.prototype, k)) continue;
+            const real = cls.prototype[k], id = cls.name + '.' + k;
+            undo.push(() => { cls.prototype[k] = real; });
+            cls.prototype[k] = function (...args) {
+                calls[id] = (calls[id] ?? 0) + 1;
+                if (first !== undefined && first.length === 0) first.push(...args);
+                return dry ? undefined : real.apply(this, args);
+            };
+        }
+    }
+    try { fn(); } finally { for (const u of undo) u(); }
+    return calls;
+}
+
+test('D7 insertion order and D8 ordered scan run on the class of the member they report, or throw', () => {
+    // A member without a branch of its own must throw: timed on another class it would show that class's speed
+    // under its own name, and every number would still be positive.
+    for (const m of SUBJECTS) {
+        if (supportsWorkload(m, 'ordered')) {
+            const calls = callsByClass(['set', 'successor', 'rangeIter'], false, () => orderedNs(m, 128, SEED));
+            assert.deepEqual(Object.keys(calls).sort(), [m + '.rangeIter', m + '.set', m + '.successor']);
+            assert.equal(calls[m + '.set'], 128, m + ': filled with n keys');
+            assert.equal(calls[m + '.rangeIter'], 20000, m + ': one scan per repetition');
+            assert.ok(calls[m + '.successor'] >= 4000 * 60, m + ': one successor per timed op');
+        } else assert.throws(() => orderedNs(m, 128, SEED), { message: '[bench] unhandled member: ' + m });
+        if (ORDER_SENSITIVE.includes(m)) {
+            // 4e6 inserts at any n; the methods do nothing here, only their class and the first insert are read. The
+            // falling order starts with the key n - 1: with key and value the wrong way round every order would rise.
+            const heap = m.endsWith('Heap'), first = [];
+            const calls = callsByClass(['set', 'push'], true, () => buildOrderNs(m, 1000, 'adversarial'), first);
+            assert.deepEqual(calls, { [m + (heap ? '.push' : '.set')]: 4e6 });
+            assert.deepEqual(first, heap ? [0, 999] : [999, 0], m + ': push(id, key) or set(key, value)');
+        } else assert.throws(() => buildOrderNs(m, 16, 'sorted'), { message: '[bench] unhandled member: ' + m });
+    }
+    assert.throws(() => orderedNs('Bogus', 16, SEED), /unhandled member: Bogus/);
+    assert.throws(() => buildOrderNs('Bogus', 16, 'sorted'), /unhandled member: Bogus/);
+});
+
+test('the D6 get kernels look up keys that are there', () => {
+    const rows = OP_ROWS.filter((k) => k.endsWith('.get'));
+    assert.ok(rows.includes('BPlusTree.get') && rows.length === 6, rows.join(' '));
+    for (const row of rows) {
+        const { obj, op } = makeOpKernel(rowOwner(row), 'get', 100);
+        const real = obj.get;
+        let found = 0;
+        obj.get = function (key) { const v = real.call(this, key); if (v === key) found++; return v; };
+        for (let i = 0; i < 1000; i++) op(i);
+        assert.equal(found, 1000, row + ': every lookup returns the value stored under its key');
+    }
+});
+
+test('BPlusTree is measured on a real BPlusTree in D2, D3, D4, D6, D7 and D8', async () => {
+    // A dimension that builds another class for it would show that class's figures under its name, and no
+    // anti-vacuity test would notice. So the calls are counted on the prototype.
+    const names = ['get', 'set', 'delete', 'successor', 'rangeIter', 'forEach', 'clear'];
+    const originals = {}, counts = {};
+    for (const k of names) {
+        originals[k] = BPlusTree.prototype[k];
+        assert.equal(typeof originals[k], 'function', 'BPlusTree must have a real ' + k + '()');
+        BPlusTree.prototype[k] = function (...args) { counts[k]++; return originals[k].apply(this, args); };
+    }
+    const count = async (run) => { for (const k of names) counts[k] = 0; await run(); return { ...counts }; };
+    try {
+        const d2 = await count(() => D2('BPlusTree', { n: 64, total: 2048 }));
+        assert.ok(d2.set >= 2048 && d2.delete >= 2048, 'D2: ' + JSON.stringify(d2));
+        const d3 = await count(() => D3('BPlusTree', { n: 64 }));
+        assert.ok(d3.set > 0 && d3.clear > 0, 'D3: ' + JSON.stringify(d3));
+        const d4 = await count(() => D4('BPlusTree', { sizes: [64], reps: 2, gapN: 64 }));
+        assert.ok(d4.forEach > 0 && d4.get >= 2 * 5000 * 60, 'D4, both kinds of lookup: ' + JSON.stringify(d4));
+        const d6 = await count(() => D6('BPlusTree', { sizes: [64], ops: 1000 }));
+        assert.ok(d6.get >= 6 * 1000, 'D6: ' + JSON.stringify(d6));
+        // The three insertion orders of D7 write 4e6 keys each; its other lanes stay below one million writes.
+        const d7 = await count(() => D7('BPlusTree', { n: 64, loadFactors: [0.5], orderN: 4000 }));
+        assert.ok(d7.set >= 3 * 4e6, 'D7, three insertion orders: ' + JSON.stringify(d7));
+        const d8 = await count(() => D8('BPlusTree', { n: 128 }));
+        assert.ok(d8.successor >= 4000 * 60, 'D8, successor walk: ' + JSON.stringify(d8));
+        assert.equal(d8.rangeIter, 20000, 'D8, range scan');
+    } finally {
+        for (const k of names) BPlusTree.prototype[k] = originals[k];
+    }
+    for (const k of names) assert.equal(BPlusTree.prototype[k], originals[k], k + '() must be restored');
+});
+
+test('D1 band: an empty one reads "none" and off, in the results and in the report; numbers pass through', () => {
+    // The witness row stands in with a made-up lane (3 ns per level, no clock) and a band set here, so the test says
+    // the same before and after the calibrated numbers are entered in the witness.
+    const row = FOILS['BPlusTree.get'];
+    const kept = { run: row.run, slopeLo: row.slopeLo, slopeHi: row.slopeHi };
+    const read = (lo, hi) => {
+        row.slopeLo = lo; row.slopeHi = hi;
+        return JSON.parse(JSON.stringify(D1('BPlusTree', { foil: false }))).ops[0];
+    };
+    const page = (o) => renderHtml({
+        meta: { seed: 1, node: 'v', arch: 'a', platform: 'p', date: 'd' }, subjects: ['BPlusTree'], dimensions: ['D1'],
+        results: {
+            'BPlusTree/D1': { ops: [{ ...o, foilR2: 0.4, foilOff: true }], counterFoil: NA },
+            'BPlusTree/D2': { points: [{ ops: 1000, nsPerOp: 1 }], drift: 1 },
+            'BPlusTree/D3': {
+                bytesPerLive: 8, theoreticalMinPerLive: 8, peakBackingBytes: 8, overheadRatio: 1, heapAfterClearKB: 0,
+            },
+            'BPlusTree/D4': {
+                strideSweep: [{ workingSet: 1000, nsPerElem: 1 }], denseNsPerOp: 1, randomNsPerOp: 1, gap: 1,
+            },
+            'BPlusTree/D5': { single: { min: 1, gzip: 1 }, all: { min: 9, gzip: 9 }, ratio: 0.1, underForty: true },
+            'BPlusTree/D6': { perOp: [] },
+            'BPlusTree/D7': {
+                keyTypes: { int: 1, string: NA, object: NA }, loadFactors: [], nearFullNs: 1, insertionOrder: NA,
+            },
+            'BPlusTree/D8': { churn: { nsPerOp: 1 }, ordered: NA },
+        },
+    });
+    let empty, inside, outside;
+    try {
+        row.run = (n) => 3 * Math.log2(n) + 1;
+        empty = read(Infinity, -Infinity);
+        inside = read(2, 4);
+        outside = read(4, 5);
+    } finally {
+        Object.assign(row, kept);
+    }
+    assert.ok(Math.abs(empty.slope - 3) < 1e-9 && empty.r2 > 0.999, 'the made-up lane is a clean line');
+    assert.deepEqual([empty.slopeLo, empty.slopeHi, empty.onLine], ['none', 'none', false]);
+    assert.deepEqual([inside.slopeLo, inside.slopeHi, inside.onLine], [2, 4, true]);
+    assert.deepEqual([outside.slopeLo, outside.slopeHi, outside.onLine], [4, 5, false]);
+    const note = 'No slope band is calibrated yet for BPlusTree.get';
+    const off = page(empty);
+    assert.ok(off.includes('<td>[none, none]</td><td>off</td>'), 'the report row says so');
+    assert.ok(off.includes(note), 'and the report says why');
+    const on = page(inside);
+    assert.ok(on.includes('<td>[2.00, 4.00]</td><td>ON-LINE</td>') && !on.includes(note));
 });
 
 test('#4 CLAIM_CLASS classifier: alloc keeps "proven" (torture/0 B-op), timing softens, cited=Pugh keeps', () => {
@@ -773,6 +954,19 @@ test('#5 report: D6 + D8 render ADJACENT to the O(log n) witness plot; clear + p
     // The per-op honesty table labels every gated row O(log n) (never O(1)).
     assert.ok(html.includes('O(log n) worst-case') && html.includes('O(log n) expected'),
         'the per-op honesty table must render the O(log n) classes');
+    assert.ok(html.includes('clear() invariance witness (' + CLEAR_WITNESS.length + ' members)'));
+});
+
+test('report: the D7 and D8 sentences name exactly the members they apply to', () => {
+    const text = (re) => { const m = re.exec(REPORT_SRC); assert.ok(m, 'sentence not found: ' + re); return m[1]; };
+    const named = (s) => SUBJECTS.filter((m) => new RegExp('\\b' + m + '\\b').test(s) ||
+        (m.endsWith('Heap') && s.includes('the heaps')));
+    const d7 = text(/Insertion order \([^)]*\) applies to ([^;]*); every other member reads n\/a\./);
+    assert.deepEqual(named(d7), SUBJECTS.filter((m) => ORDER_SENSITIVE.includes(m)));
+    // D8 names the group; a list in its place must be the whole list.
+    const d8 = text(/ordered scan \(successor \+ rangeIter -- ([^)]*)\)/);
+    const ordered = SUBJECTS.filter((m) => supportsWorkload(m, 'ordered'));
+    assert.deepEqual(named(d8), d8 === 'the ordered maps only' ? [] : ordered);
 });
 
 test('#5 report: clear() witness cycle count in the prose is n/a (never 0) when the witness is degenerate', () => {
@@ -786,7 +980,7 @@ test('#5 report: clear() witness cycle count in the prose is n/a (never 0) when 
         clearWitnessExcluded: {},
         opClass: {},
     });
-    const i = html.indexOf('clear() invariance witness');
+    const i = html.indexOf('clear() invariance witness (0 members)');
     assert.ok(i > 0, 'the clear() witness section must still render on an empty members array');
     const snippet = html.slice(i, i + 400);
     assert.ok(/n\/a fill\/clear cycles/.test(snippet),

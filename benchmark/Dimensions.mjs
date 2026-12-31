@@ -9,7 +9,7 @@
  * to the SHIPPED test/witness.mjs -- the same frozen kernels, per-op sweeps, R^2
  * floor (0.958) and per-op slope bands the witness gate uses -- imports its
  * `fitLogLinear`, and reports { r2, slope, foilR2 } per op-row. The FOILS registry
- * below is that op-row -> foil table (7 gated rows + the SkipList counter-foil).
+ * below is that op-row -> foil table (Matrix.OP_ROWS + the SkipList counter-foil).
  * D2..D8 are hand-tuned per member the way lite-o1's Dimensions.mjs is.
  *
  * Every result carries a `_check` array: the numbers that MUST be strictly positive
@@ -22,7 +22,8 @@
  * and test/witness.mjs (repo-only) for the frozen D1 kernels/bands.
  */
 
-import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree,
+    BPlusTree } from '../LogN.js';
 import { MEMBERS as WITNESS_MEMBERS, fitLogLinear } from '../test/witness.mjs';
 import {
     prng, median, warm, gcNow, percentile, collect, DEFAULT_SEED,
@@ -497,6 +498,28 @@ function kEttSubtreeAggregate(n) {
     return { obj: t, op: () => { const v = 1 + ((ru() >>> 1) % (n - 1)); const p = (v - 1) >> 1; SINK = (SINK + (t.subtreeAggregate(v, p) | 0)) | 0; } };
 }
 
+function kBPlusTreeGet(n) {
+    // A full ordered map of n keys; each op searches a random resident key. Fill and keys are those of every
+    // ordered map in this file: keys 0..n-1 in rising order (which packs every leaf but the last to 16
+    // entries), then `rng() >>> 1` (a 31-bit Smi, so no key is boxed) modulo n. The timed D1 row does not come
+    // from here: it is the witness lane, with a shuffled fill.
+    const bt = new BPlusTree(n);
+    for (let k = 0; k < n; k++) bt.set(k, k);
+    const rng = prng(0x33A5 ^ n);
+    return { obj: bt, op: () => { const v = bt.get((rng() >>> 1) % n); if (v !== undefined) SINK = (SINK + v) | 0; } };
+}
+
+function kBPlusTreeSet(n) {
+    // A resident map of n keys with one free slot; each op inserts the integer key `n` (the single free slot,
+    // just past the resident [0, n) range) then deletes it, size steady at n, as for every other ordered map in
+    // this file but SortedArray, whose op takes a new smallest key (0). The key lands behind the largest one. The
+    // first op may split or share the last leaf; after it every op stays inside the last leaf, at any n.
+    const bt = new BPlusTree(n + 1);
+    for (let k = 0; k < n; k++) bt.set(k, k);
+    let i = 0;
+    return { obj: bt, op: () => { bt.set(n, i); bt.delete(n); i = (i + 1) | 0; } };
+}
+
 /**
  * The steady alloc-free kernel for a gated op-row, or a throw for an unknown row.
  * @param {string} member
@@ -533,6 +556,7 @@ export function makeOpKernel(member, op, n) {
         case 'CartesianTree.rangeMinIndex': return kCtRmq(n);
         case 'LinkCutTree.pathAggregate': return kLctPathAggregate(n);
         case 'EulerTourTree.subtreeAggregate': return kEttSubtreeAggregate(n);
+        case 'BPlusTree.get': return kBPlusTreeGet(n);
         default: throw new Error('[bench] unhandled op-row: ' + key);
     }
 }
@@ -567,6 +591,7 @@ export function makeSubject(member, n) {
     // EulerTourTree is DYNAMIC (link/cut) over a FIXED vertex set; its representative steady op is the
     // subtreeAggregate range-fold read (its only gated op-row) over a fixed complete-binary-tree forest.
     if (member === 'EulerTourTree') return kEttSubtreeAggregate(n);
+    if (member === 'BPlusTree') return kBPlusTreeSet(n);
     throw new Error('[bench] unhandled member: ' + member);
 }
 
@@ -649,11 +674,15 @@ export function D1(member, opts = {}) {
         }
 
         const onLine = fit.r2 >= m.r2Floor && fit.slope >= m.slopeLo && fit.slope <= m.slopeHi;
+        // An EMPTY band (low above high) means that no calibration is entered for the row yet. No slope lies in
+        // it, so the row is off line whatever was measured. Its edges are infinite and JSON would turn them into
+        // null, so the word goes out instead: the results file and both tables then show why the row is off.
+        const hasBand = m.slopeLo <= m.slopeHi;
         ops.push({
             row: m.name + '.' + m.op, op: m.op, foilName: m.foilName,
             r2: fit.r2, slope: fit.slope, intercept: fit.intercept,
             foilR2, foilSlope,
-            r2Floor: m.r2Floor, slopeLo: m.slopeLo, slopeHi: m.slopeHi,
+            r2Floor: m.r2Floor, slopeLo: hasBand ? m.slopeLo : 'none', slopeHi: hasBand ? m.slopeHi : 'none',
             onLine, foilOff,
         });
     }
@@ -804,6 +833,15 @@ export function memberBytes(member, obj) {
             obj._arcFrom.buffer.byteLength + obj._arcTo.buffer.byteLength + obj._arcSlot.buffer.byteLength +
             obj._pool._free.buffer.byteLength;
     }
+    if (member === 'BPlusTree') {
+        // all 12 columns: five per leaf row, four per node row (the count per child among them), and the three
+        // fixed scratch arrays of the path and the doors
+        return obj._lKey.buffer.byteLength + obj._lVal.buffer.byteLength + obj._lLen.buffer.byteLength +
+            obj._lNext.buffer.byteLength + obj._lPrev.buffer.byteLength +
+            obj._nSep.buffer.byteLength + obj._nChild.buffer.byteLength + obj._nCnt.buffer.byteLength +
+            obj._nKeys.buffer.byteLength +
+            obj._pNode.buffer.byteLength + obj._pIdx.buffer.byteLength + obj._sF64.buffer.byteLength;
+    }
     throw new Error('[bench] unhandled member: ' + member);
 }
 
@@ -844,6 +882,7 @@ export function theoreticalMinPerLive(member) {
     // The 3V-1 node columns + the arc table + the scratch + the free-list are the DISCLOSED space co-headline
     // (~188-236 B/vertex), surfaced as D3's overheadRatio, never hidden.
     if (member === 'EulerTourTree') return 8;
+    if (member === 'BPlusTree') return 16;   // key (Float64, 8) + value (Float64, 8) per live entry
     throw new Error('[bench] unhandled member: ' + member);
 }
 
@@ -901,12 +940,13 @@ function fillMember(member, obj, count) {
     // preallocated at construction); the D3 footprint is measured on the constructed forest, so "fill" is a
     // no-op (every vertex already exists as a live slot).
     if (member === 'EulerTourTree') return;
+    if (member === 'BPlusTree') { obj.clear(); for (let k = 0; k < count; k++) obj.set(k, k); return; }
     throw new Error('[bench] unhandled member: ' + member);
 }
 
 // ===========================================================================
 // clear() invariance witness (Bench v3). A first-class, member-scoped witness for
-// the sixteen MUTABLE Matrix.CLEAR_WITNESS members (SUBJECTS minus the static,
+// the eighteen MUTABLE Matrix.CLEAR_WITNESS members (SUBJECTS minus the static,
 // immutable MergeSortTree / WaveletTree / CartesianTree): clear() returns the
 // structure to its pristine EMPTY invariant, retains its fixed backing store across
 // many fill/clear cycles (zero-alloc), and leaves it reusable. This is the same
@@ -926,7 +966,8 @@ function fillMember(member, obj, count) {
  * LinkCutTree exposes `.edges` (0 == reset to isolated singletons).
  */
 function clearContent(member, obj) {
-    if (member === 'BinaryHeap' || member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'MinMaxHeap' || member === 'SplayTree' || member === 'BinomialHeap' || member === 'PairingHeap' || member === 'FibonacciHeap' || member === 'SortedArray') return obj.size;
+    if (member === 'BinaryHeap' || member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'MinMaxHeap' || member === 'SplayTree' || member === 'BinomialHeap' || member === 'PairingHeap' || member === 'FibonacciHeap' || member === 'SortedArray' ||
+        member === 'BPlusTree') return obj.size;
     if (member === 'Fenwick') return obj.prefix(obj.length - 1);      // sum of all cells
     if (member === 'SegmentTree') return obj.query(0, obj.length - 1); // fold of all cells
     if (member === 'Fenwick2D') return obj.prefix(obj.rows - 1, obj.cols - 1); // sum of the whole grid
@@ -953,6 +994,7 @@ function clearWitnessRefill(member, obj, n) {
     if (member === 'Fenwick2D') { const R = obj.rows, C = obj.cols; for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) obj.update(r, c, 1); return R * C; }
     if (member === 'SegmentTree2D') { const R = obj.rows, C = obj.cols; for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) obj.update(r, c, (r * C + c) & 0xffff); return R * C; }
     if (member === 'SortedArray') { for (let k = 0; k < n; k++) obj.set(k, k); return n; }
+    if (member === 'BPlusTree') { for (let k = 0; k < n; k++) obj.set(k, k); return n; }
     if (member === 'PersistentSegTree') {
         const L = obj.length, m = Math.min(n, obj.versionCapacity);
         let cur = 0;
@@ -979,7 +1021,7 @@ function clearWitnessRefill(member, obj, n) {
 }
 
 /**
- * Run the clear() invariance witness for the sixteen CLEAR_WITNESS members.
+ * Run the clear() invariance witness for the eighteen CLEAR_WITNESS members.
  * Returns per-member { sizeAfterClear, pristine, reusable, cycles, baseBytes,
  * finalBytes, bytesDelta, zeroAlloc }. Deterministic (no timing in the verdict).
  * @param {{n?:number, cycles?:number}} [opts]
@@ -1043,6 +1085,7 @@ export function D3(member, opts = {}) {
     else if (member === 'CartesianTree') { const vals = new Float64Array(n); for (let i = 0; i < n; i++) vals[i] = i & 0xffff; obj = new CartesianTree(vals, 'min'); } // static: built full at construction
     else if (member === 'LinkCutTree') obj = new LinkCutTree(n, 'sum'); // fixed vertex set: footprint independent of edges
     else if (member === 'EulerTourTree') obj = new EulerTourTree(n, 'sum'); // fixed vertex set: footprint independent of edges
+    else if (member === 'BPlusTree') obj = new BPlusTree(n);
     else throw new Error('[bench] unhandled member: ' + member);
 
     gcNow();
@@ -1239,6 +1282,7 @@ function randomLookupOp(member, obj, n, rng) {
     if (member === 'LinkCutTree') return () => { const i = rng() % n; SINK = (SINK + (obj.at(i) | 0)) | 0; };
     // EulerTourTree is index-addressed by vertex id: a random at(i) point read (its O(1) value read) is the analogue.
     if (member === 'EulerTourTree') return () => { const i = rng() % n; SINK = (SINK + (obj.at(i) | 0)) | 0; };
+    if (member === 'BPlusTree') return () => { const v = obj.get(rng() % n); if (v !== undefined) SINK += v; };
     throw new Error('[bench] unhandled member: ' + member);
 }
 
@@ -1280,6 +1324,7 @@ function seqLookupOp(member, obj, n) {
     if (member === 'LinkCutTree') return () => { SINK = (SINK + (obj.at(i) | 0)) | 0; i++; if (i >= n) i = 0; };
     // EulerTourTree is index-addressed by vertex id: a sequential at(i) point read (row-major).
     if (member === 'EulerTourTree') return () => { SINK = (SINK + (obj.at(i) | 0)) | 0; i++; if (i >= n) i = 0; };
+    if (member === 'BPlusTree') return () => { const v = obj.get(i); if (v !== undefined) SINK += v; i++; if (i >= n) i = 0; };
     throw new Error('[bench] unhandled member: ' + member);
 }
 
@@ -1325,6 +1370,7 @@ function buildFull(member, n) {
     else if (member === 'CartesianTree') { const vals = new Float64Array(n); for (let i = 0; i < n; i++) vals[i] = i & 0xffff; obj = new CartesianTree(vals, 'min'); } // static: built full at construction
     else if (member === 'LinkCutTree') { obj = new LinkCutTree(n, 'sum'); for (let k = 0; k < n; k++) obj.setValue(k, k & 0xffff); for (let k = 1; k < n; k++) obj.link(k, (k - 1) >> 1); } // dynamic forest: n vertices linked into a complete binary tree (depth ~log2 n)
     else if (member === 'EulerTourTree') { obj = new EulerTourTree(n, 'sum'); for (let k = 0; k < n; k++) obj.setValue(k, k & 0xffff); for (let k = 1; k < n; k++) obj.link(k, (k - 1) >> 1); } // unrooted forest: n vertices linked into a complete binary tree (depth ~log2 n)
+    else if (member === 'BPlusTree') { obj = new BPlusTree(n); for (let k = 0; k < n; k++) obj.set(k, k); }
     else throw new Error('[bench] unhandled member: ' + member);
     return obj;
 }
@@ -1497,12 +1543,16 @@ export async function D6(member, opts = {}) {
 // D7 -- Scalability across key types + load factors + insertion order. The
 // lite-logn members are numeric substrates: string + object keys read NA (never 0).
 // Insertion order (sorted / random / adversarial) is COMPARISON/ORDER-sensitive:
-// applicable to BinaryHeap + SkipList, NA for the INDEX-ADDRESSED Fenwick +
-// SegmentTree (positional, order-invariant) -- another honest n/a.
+// applicable to the members of ORDER_SENSITIVE, NA for every other one -- another
+// honest n/a.
 // ===========================================================================
 
-/** Time building a fresh instance of n elements in a given key order. ns/op. */
-function buildOrderNs(member, n, order) {
+/** The members whose build is timed in three insertion orders: the heaps, SkipList and the search trees. */
+export const ORDER_SENSITIVE = ['BinaryHeap', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree',
+    'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'BPlusTree'];
+
+/** Time building a fresh instance of n elements in a given key order. ns/op. Throws for any other member. */
+export function buildOrderNs(member, n, order) {
     const keys = new Float64Array(n);
     if (order === 'sorted') { for (let i = 0; i < n; i++) keys[i] = i; }
     else if (order === 'adversarial') { for (let i = 0; i < n; i++) keys[i] = n - 1 - i; } // reverse
@@ -1562,13 +1612,19 @@ function buildOrderNs(member, n, order) {
             for (let i = 0; i < n; i++) fh.push(i, keys[i]);
             elapsed += performance.now() - t0;
             SINK += fh.size;
-        } else { // SkipList
+        } else if (member === 'BPlusTree') {
+            const bt = new BPlusTree(n);
+            const t0 = performance.now();
+            for (let i = 0; i < n; i++) bt.set(keys[i], i);
+            elapsed += performance.now() - t0;
+            SINK += bt.size;
+        } else if (member === 'SkipList') {
             const sl = new SkipList(n, 0x13 >>> 0);
             const t0 = performance.now();
             for (let i = 0; i < n; i++) sl.set(keys[i], i);
             elapsed += performance.now() - t0;
             SINK += sl.size;
-        }
+        } else throw new Error('[bench] unhandled member: ' + member);
         count += n;
     }
     return (elapsed * 1e6) / count;
@@ -1597,7 +1653,7 @@ export function D7(member, opts = {}) {
     const nearFullNs = loadOpNs(member, n, 0.99);
 
     // Insertion order: applicable only to the comparison/order-sensitive members.
-    const orderSensitive = (member === 'BinaryHeap' || member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'MinMaxHeap' || member === 'SplayTree' || member === 'BinomialHeap' || member === 'PairingHeap' || member === 'FibonacciHeap');
+    const orderSensitive = ORDER_SENSITIVE.includes(member);
     const on = opts.orderN ?? Math.min(n, 1 << 14);
     const insertionOrder = orderSensitive
         ? {
@@ -1622,7 +1678,7 @@ export function D7(member, opts = {}) {
 
 // ===========================================================================
 // D8 -- Workload micro-benchmarks: churn (insert/delete or update the same keys --
-// all members) + ordered scan (successor + rangeIter -- SkipList only). Inapplicable
+// all members) + ordered scan (successor + rangeIter -- the ordered maps only). Inapplicable
 // workloads read NA (never 0).
 // ===========================================================================
 
@@ -1631,15 +1687,16 @@ export function churnNs(member, n, seed) {
     return median(collect(makeSubject(member, n).op, 4000, 60));
 }
 
-/** Ordered-scan workload (SkipList / Treap / Scapegoat / SplayTree): successor walk + bounded rangeIter scan. */
-function orderedNs(member, n, seed) {
-    const obj = member === 'Treap'
-        ? new Treap(n, (seed ^ 0x1357) >>> 0)
-        : member === 'Scapegoat'
-            ? new Scapegoat(n)
-            : member === 'SplayTree'
-                ? new SplayTree(n)
-                : new SkipList(n, (seed ^ 0x1357) >>> 0);
+/** Ordered-scan workload (the ordered maps): successor walk + bounded rangeIter scan. Throws for any other member. */
+export function orderedNs(member, n, seed) {
+    let obj;
+    if (member === 'SkipList') obj = new SkipList(n, (seed ^ 0x1357) >>> 0);
+    else if (member === 'Treap') obj = new Treap(n, (seed ^ 0x1357) >>> 0);
+    else if (member === 'Scapegoat') obj = new Scapegoat(n);
+    else if (member === 'SplayTree') obj = new SplayTree(n);
+    else if (member === 'SortedArray') obj = new SortedArray(n);
+    else if (member === 'BPlusTree') obj = new BPlusTree(n);
+    else throw new Error('[bench] unhandled member: ' + member);
     for (let k = 0; k < n; k++) obj.set(k, k);
     let key = 0;
     const succ = () => { const s = obj.successor(key); if (s !== undefined) SINK += s; key++; if (key >= n - 1) key = 0; };
@@ -1699,7 +1756,7 @@ export function traceHash(member, seed = DEFAULT_SEED, length = 100000) {
         member === 'Fenwick2D' || member === 'SegmentTree2D' || member === 'SortedArray' ||
         member === 'PersistentSegTree' || member === 'MergeSortTree' ||
         member === 'WaveletTree' || member === 'CartesianTree' ||
-        member === 'LinkCutTree' || member === 'EulerTourTree') mode = 0;
+        member === 'LinkCutTree' || member === 'EulerTourTree' || member === 'BPlusTree') mode = 0;
     else throw new Error('[bench] unhandled member: ' + member);
 
     const rng = prng(seed);

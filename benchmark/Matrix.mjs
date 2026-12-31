@@ -23,8 +23,9 @@
 /** Sentinel for a cell that does not apply. NEVER 0. */
 export const NA = 'n/a';
 
-/** The twenty shipped members, in build order. */
-export const SUBJECTS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'MergeSortTree', 'WaveletTree', 'CartesianTree', 'LinkCutTree', 'EulerTourTree'];
+/** The twenty-one shipped members, in build order. */
+export const SUBJECTS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'MergeSortTree', 'WaveletTree', 'CartesianTree', 'LinkCutTree', 'EulerTourTree',
+    'BPlusTree'];
 
 /** The gated D1 witness op-rows (row key `Name.op`), in build order; a preset row follows its owner's row. */
 export const OP_ROWS = [
@@ -49,6 +50,7 @@ export const OP_ROWS = [
     'CartesianTree.rangeMinIndex',
     'LinkCutTree.pathAggregate',
     'EulerTourTree.subtreeAggregate',
+    'BPlusTree.get',
 ];
 
 /**
@@ -110,6 +112,7 @@ export const BASELINE = {
     CartesianTree: 'linear-scan',
     LinkCutTree: 'linear-parent-walk',
     EulerTourTree: 'adjacency-dfs-subtree',
+    BPlusTree: 'linear-scan',
 };
 
 /**
@@ -184,6 +187,9 @@ export const COUNTER_FOIL = {
     // not an ordered map; a Map cannot answer "the fold over a subtree of a changing forest" or "are these two
     // vertices connected" at all, so there is no "faster but order-blind" O(1) rival -- NA (the string, never 0).
     EulerTourTree: NA,
+    // BPlusTree is an ordered map with the same Map order-tax, but the counter-foil is the one-time family
+    // illustration carried by SkipList; BPlusTree reads NA.
+    BPlusTree: NA,
 };
 
 /**
@@ -348,6 +354,13 @@ export const RATIONALE = {
             'NON-mutating reads; a Map cannot answer a subtree fold (or connectivity) over a changing forest at ' +
             'all, so there is no order-blind O(1) counter-foil.',
     },
+    BPlusTree: {
+        verdict: 'FAIR-ALREADY', counter: NA,
+        why: 'a linear scan over a plain array (O(n) per lookup) is the honest default before the search ' +
+            'tree; the B+ tree (up to 16 entries per leaf, up to 16 children per node) buys WORST-case ' +
+            'O(log n) get, set AND delete + O(log n) rank/select, at a capacity fixed at construction. The Map ' +
+            'order-tax counterpoint is carried once by SkipList, so BPlusTree does not repeat it.',
+    },
 };
 
 /**
@@ -382,8 +395,8 @@ export function supportsKeyType(member, keyType) {
 
 /**
  * D8 workload applicability per member. `churn` (insert/delete or update the same
- * keys) applies to every member; `ordered` (successor + range scan) is a SkipList
- * workload only. Inapplicable workloads read NA in the result, never 0.
+ * keys) applies to every member; `ordered` (successor + range scan) applies to the
+ * ordered maps only. Inapplicable workloads read NA in the result, never 0.
  * @param {string} member
  * @param {'churn'|'ordered'} workload
  * @returns {boolean}
@@ -391,14 +404,15 @@ export function supportsKeyType(member, keyType) {
 export function supportsWorkload(member, workload) {
     if (!SUBJECTS.includes(member)) return false;
     if (workload === 'churn') return true;
-    if (workload === 'ordered') return member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'SplayTree' || member === 'SortedArray';
+    if (workload === 'ordered') return member === 'SkipList' || member === 'Treap' || member === 'Scapegoat' || member === 'SplayTree' || member === 'SortedArray' ||
+        member === 'BPlusTree';
     return false;
 }
 
 /**
  * Every (member, dimension, baseline) cell the orchestrator runs -- one child
  * process per cell (clean GC/JIT state). The matrix is exactly SUBJECTS x DIMENSIONS
- * (20 x 8 = 160 cells). The counter-foil is an EXTRA comparison carried INSIDE the D1
+ * (21 x 8 = 168 cells). The counter-foil is an EXTRA comparison carried INSIDE the D1
  * cell (as counterFoil), NOT a new dimension and NOT a separate cell.
  * @returns {{member:string, dim:string, baseline:string, counterFoil:string}[]}
  */
@@ -561,11 +575,19 @@ export const OP_CLASS = Object.freeze({
     // subtreeSize are the same expected class but are NOT the gated D1 row, so they are not in this table. at /
     // capacity / kind / edges are O(1) getters -> not listed.
     'EulerTourTree.subtreeAggregate': OLOGN_EXPECTED, // rank the arc pair (parent climbs) + a top-down range fold (the gated row)
+    // BPlusTree: get walks one path from the root to a leaf. Every leaf but the first and the last holds 8..16
+    // entries and every node but the root has 8..16 children, so the height has a hard O(log n) bound. A split, a
+    // share or a fuse touches a fixed number of rows per level and nothing is ever rebuilt -> all three are
+    // WORST-CASE O(log n) (decisions/0024). DETERMINISTIC, no RNG, no amortization. has / rank / select /
+    // successor / predecessor are the same class but not listed, as for Scapegoat. clear() is O(1) -> not listed.
+    'BPlusTree.get': OLOGN_WORST,    // one root-to-leaf walk (the gated row)
+    'BPlusTree.set': OLOGN_WORST,    // the same walk + at most one split per level
+    'BPlusTree.delete': OLOGN_WORST, // the same walk + at most one share or fuse per level
 });
 
 // ===========================================================================
 // clear() invariance witness (Bench v3, RE-WIRED per Table B). ELEVATED to a
-// first-class witness for the sixteen MUTABLE SUBJECTS: each returns the structure to
+// first-class witness for the eighteen MUTABLE SUBJECTS: each returns the structure to
 // its pristine EMPTY invariant (heap/list size 0; index-addressed accumulators
 // zeroed; LinkCutTree's forest reset to isolated singletons, 0 edges), retains its fixed
 // backing store (zero-alloc), and stays reusable. The
@@ -587,7 +609,8 @@ export const OP_CLASS = Object.freeze({
 // ===========================================================================
 
 /** The members whose clear()+reuse cycle is an elevated first-class witness (= the mutable SUBJECTS). */
-export const CLEAR_WITNESS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'LinkCutTree', 'EulerTourTree'];
+export const CLEAR_WITNESS = ['BinaryHeap', 'Fenwick', 'SegmentTree', 'SkipList', 'Treap', 'Scapegoat', 'MinMaxHeap', 'SplayTree', 'BinomialHeap', 'PairingHeap', 'FibonacciHeap', 'Fenwick2D', 'SegmentTree2D', 'SortedArray', 'PersistentSegTree', 'LinkCutTree', 'EulerTourTree',
+    'BPlusTree'];
 
 /**
  * Everything EXCLUDED from CLEAR_WITNESS, each with a short honest reason. MergeSortTree is

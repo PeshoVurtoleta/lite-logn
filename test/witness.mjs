@@ -39,6 +39,7 @@
  */
 
 import { BinaryHeap, QuadHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat, MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D, SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree, CartesianTree, LinkCutTree, EulerTourTree } from '../LogN.js';
+import { BPlusTree } from '../LogN.js';
 import { fileURLToPath } from 'node:url';
 
 // --- least-squares fit: y = intercept + slope * x --------------------------
@@ -573,6 +574,13 @@ export const ETT_SUBTREE_SLOPE_HI = 128.71;   // median-of-15 91.936 * 1.4 (slop
 export const QUADHEAP_POP_SLOPE_LO = 5.33;         // median 8.8759 * 0.6
 export const QUADHEAP_POP_SLOPE_HI = 12.43;        // median 8.8759 * 1.4
 
+// --- BPlusTree: shared R^2 floor, OWN get band on the DEFAULT log2 axis --------------------------------
+// Same procedure (decisions/0004-witness-band.md): the R^2 floor (0.958) is FROZEN family-wide; the band
+// is the MEDIAN slope of N = 15 single fits x [0.6, 1.4], measured by test/tools/TreeCalib.mjs over
+// BP_GET_SWEEP. The gated op is get, a read-only descent that is WORST-CASE O(log n).
+export const BPLUSTREE_GET_SLOPE_LO = 2.09;        // median 3.4782 * 0.6
+export const BPLUSTREE_GET_SLOPE_HI = 4.87;        // median 3.4782 * 1.4
+
 // Gated pop sweep: pinned to the steady band (L1 micro-floor below and the
 // memory wall above ~1e6 both flake the fit). The foil sweep stays where an
 // O(n^2) sorted-array build is affordable.
@@ -835,6 +843,14 @@ const F2D_FIT_RUNS = 5;
 // only (the frozen 0.958 floor and the slope band are untouched; a genuine O(n) shape fails every
 // fit). SegmentTree.query is rock-steady (R^2 ~0.99 every run) so it stays single-fit.
 const SEG_FIT_RUNS = 9;
+// BPlusTree's gated get sweep: EXACT powers of two 2^4..2^16, 12 levels of log2(n). A B+ tree is up to 16
+// wide, so its HEIGHT is a coarse staircase: one step for every three to four doublings of n. What climbs
+// with log2(n) is the number of key comparisons on the way down, and a short window can cut that climb at a
+// bad place. The window is therefore chosen by counting, not by timing: test/TreeCalib.test.mjs counts
+// levels and comparisons on this sweep, on filled and on worn trees, and turns red if the counts leave the
+// line. The O(n) foil (a linear scan) stays on the small O(n^2) sweep.
+export const BP_GET_SWEEP = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((k) => 2 ** k);
+export const BP_FOIL_SWEEP = [1e3, 2e3, 4e3, 8e3, 1.6e4, 3.2e4];
 
 // --- deterministic measurement helpers (offline; alloc off the timed body) --
 function nowNs() { return Number(process.hrtime.bigint()); }
@@ -899,7 +915,7 @@ function measureFoil(n) {
 // timing bracket. An OWN function literal: it shares no call site with measurePop, so
 // measurePop's BinaryHeap sites stay monomorphic. The only helpers the two have in
 // common are the class-free ones measurePop already calls: nowNs() and mulberry32().
-// The kernel of the gated QuadHeap.pop row (the last MEMBERS entry); its slope band was
+// The kernel of the gated QuadHeap.pop row of MEMBERS; its slope band was
 // calibrated by test/tools/WitnessCalib.mjs (decisions/0004-witness-band.md).
 function measureQuadPop(n) {
     const reps = Math.max(4, Math.ceil(4e6 / n));
@@ -2514,6 +2530,96 @@ function measureS2DQueryFoil(n) {
     return elapsed / reps;
 }
 
+// --- BPlusTree measurement (get hot op + its O(n) linear-scan foil) ----------
+// The tree is built OUTSIDE timing and held at size n = its capacity; the timed window is the get descent
+// only. FILL: the keys 0..n-1 in a seeded random order. A rising fill would pack every leaf to 16 entries
+// (the append rule of the class) and measure the densest tree instead of a usual one. LOOKUPS: each asks for
+// a key drawn at random from ALL n resident keys. The list of draws is longer than a batch, so the order does
+// not repeat inside a batch. One shuffled order of the n keys, gone through again and again, would be wrong
+// here: a small tree's order would repeat thousands of times per batch, and its lookups would read too cheap.
+// A small fixed target set can stay in the CPU cache at large n and hide what a lookup costs there. The draws
+// have their own seed, so that they do not come from the numbers that shuffled the fill.
+const BP_ITERS = 200000;   // hammered ops per timed batch
+const BP_BATCH = 100;      // min-over-batches (rejects ambient interference)
+const BP_LOOKS = 262144;   // length of the lookup list: a power of two above BP_ITERS, so no batch wraps around
+export const BP_FILL_SEED = 0xB1F1;   // ^ n
+const BP_LOOK_SEED = 0x33A5;          // ^ n
+
+// The keys 0..n-1 in a seeded random order (Fisher-Yates).
+function shuffledKeys(n, seed) {
+    const ks = new Float64Array(n);
+    for (let i = 0; i < n; i++) ks[i] = i;
+    const rnd = mulberry32(seed);
+    for (let i = n - 1; i > 0; i--) {
+        const j = (rnd() * (i + 1)) | 0;
+        const t = ks[i]; ks[i] = ks[j]; ks[j] = t;
+    }
+    return ks;
+}
+
+// The lookup list: BP_LOOKS keys, each drawn at random from the n resident keys 0..n-1.
+function drawnKeys(n, seed) {
+    const ks = new Float64Array(BP_LOOKS);
+    const rnd = mulberry32(seed);
+    for (let i = 0; i < BP_LOOKS; i++) ks[i] = (rnd() * n) | 0;
+    return ks;
+}
+
+// The lane's tree. Exported for the count test (test/TreeCalib.test.mjs), which must count on the trees
+// this lane times, never on look-alikes. The value is the low 6 bits of the key, not the key: the kernel adds
+// up what get returns, and 101 passes of 200,000 values, each 63 at most, stay under 2^31. Past 2^31 every
+// lookup would also allocate a boxed number for the sum.
+export function filledBPlusTree(n, seed) {
+    const bt = new BPlusTree(n);
+    const ks = shuffledKeys(n, seed);
+    for (let i = 0; i < n; i++) bt.set(ks[i], ks[i] & 63);
+    return bt;
+}
+
+// get: hammer a search over keys drawn at random from the n resident keys. Return the MIN per-op time over
+// BP_BATCH batches.
+export function measureBPlusTreeGet(n) {
+    const bt = filledBPlusTree(n, BP_FILL_SEED ^ n);
+    const tg = drawnKeys(n, BP_LOOK_SEED ^ n);
+    const mask = BP_LOOKS - 1;                                   // BP_LOOKS is a power of two
+    let sink = 0;
+    for (let w = 0; w < BP_ITERS; w++) sink += bt.get(tg[w & mask]); // warm
+    let best = Infinity;
+    for (let b = 0; b < BP_BATCH; b++) {
+        const t0 = nowNs();
+        for (let i = 0; i < BP_ITERS; i++) sink += bt.get(tg[i & mask]);
+        const e = (nowNs() - t0) / BP_ITERS;
+        if (e < best) best = e;
+    }
+    if (!(sink >= 0)) throw new Error('unreachable'); // keep sink live; a missed key would make it NaN
+    return best;
+}
+
+// get FOIL: a naive LINEAR SCAN for the max key over a plain Float64Array = O(n) per search
+// (the default before you know the search-tree trick). Exponential on the log2(n) axis, so a
+// straight-line fit MISSES the R^2 floor. O(n^2) total.
+export function measureBPlusTreeGetFoil(n) {
+    const reps = Math.max(3, Math.ceil(2e8 / (n * n)));
+    const a = new Float64Array(n);
+    for (let i = 0; i < n; i++) a[i] = i;
+    const target = n - 1;
+    { let idx = -1; for (let j = 0; j < n; j++) { if (a[j] === target) { idx = j; break; } }
+        if (idx < 0) throw new Error('unreachable'); } // warm
+    let elapsed = 0, count = 0, sink = 0;
+    for (let r = 0; r < reps; r++) {
+        const t0 = nowNs();
+        for (let it = 0; it < n; it++) {
+            let idx = -1;
+            for (let j = 0; j < n; j++) { if (a[j] === target) { idx = j; break; } }
+            sink += idx;
+        }
+        elapsed += nowNs() - t0;
+        count += n;
+    }
+    if (sink < 0) throw new Error('unreachable'); // keep sink live
+    return elapsed / count;
+}
+
 // --- the member registry ----------------------------------------------------
 // Each member session appends { name, op, sweep, foilSweep, r2Floor, slopeLo,
 // slopeHi, run(n), foil(n) } here.
@@ -2912,7 +3018,30 @@ export const MEMBERS = [
         foil: measureFoil,
         foilName: 'sorted-array insert (O(n) shift)',
     },
+    {
+        name: 'BPlusTree',
+        op: 'get',
+        sweep: BP_GET_SWEEP,
+        foilSweep: BP_FOIL_SWEEP,
+        r2Floor: BINARYHEAP_R2_FLOOR,          // shared floor (decisions/0004)
+        slopeLo: BPLUSTREE_GET_SLOPE_LO,       // own band (N = 15 calibration, see the constants)
+        slopeHi: BPLUSTREE_GET_SLOPE_HI,
+        run: measureBPlusTreeGet,
+        foil: measureBPlusTreeGetFoil,
+        foilName: 'linear scan (O(n) per search)',
+    },
 ];
+
+// The Treap.get fit, printed under the BPlusTree.get row for the reader. It is the fit the gate already took
+// for its Treap.get row: nothing is measured again and nothing is judged. The two lanes differ in sweep and
+// in lookup keys, and the sum that the Treap lane keeps is boxed at its larger sizes (value = key), so the two
+// slopes must not be compared; the line says so. `fit` is null when no Treap.get row ran before.
+export function treapBesideLine(fit) {
+    return '  beside it, not gated: Treap.get ' +
+        (fit === null ? 'not measured' : 'R^2=' + fit.r2.toFixed(4) + ' slope=' + fit.slope.toFixed(3) + ' ns/level') +
+        ' (its own lane: n = ' + TR_GET_SWEEP[0] + '..' + TR_GET_SWEEP[TR_GET_SWEEP.length - 1] + ', ' +
+        TR_TARGETS + ' fixed targets; BPlusTree.get draws its keys at random from all n: do not compare the slopes)\n';
+}
 
 // Measure one lane's main-sweep fit (honoring its median-of-fits `fitRuns` opt-in).
 // Factored out so W1's single retry can re-measure with the IDENTICAL discipline.
@@ -2949,6 +3078,7 @@ async function main() {
     if (typeof globalThis.gc === 'function') globalThis.gc();
     await new Promise((r) => setTimeout(r, 3000));
     let ok = true;
+    let treapFit = null;                     // the Treap.get fit, printed beside BPlusTree.get
     for (const m of MEMBERS) {
         // The x-transform: prior lanes fit on log2(n); Fenwick2D fits on its (log2 n)^2 axis
         // (the `xOf` hook). Default = Math.log2, so every prior lane is byte-identical in behavior.
@@ -2986,6 +3116,8 @@ async function main() {
             '  foil ' + m.foilName + ' R^2=' + ffit.r2.toFixed(4) +
             ' slope=' + ffit.slope.toFixed(1) + ' ' + unit +
             '  ' + (foilOff ? 'OFF-LINE (misses floor -- good)' : 'ON-LINE (foil did NOT leave!)') + '\n');
+        if (m.run === measureTreapGet) treapFit = fit;
+        if (m.run === measureBPlusTreeGet) process.stdout.write(treapBesideLine(treapFit));
 
         if (!memberOk) {
             if (!onLine) process.stderr.write(

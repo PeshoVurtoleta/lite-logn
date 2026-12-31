@@ -11,10 +11,12 @@ const MOD_PATH = fileURLToPath(new URL('../benchmark/Disclosure.mjs', import.met
 const MOD_URL = pathToFileURL(MOD_PATH).href;
 const { median, ROWS, runDisclosure } = await import(MOD_URL);
 const { MEMBERS } = await import('./witness.mjs');
+const { BPlusTree } = await import('../LogN.js');
 
 const ROW_ORDER = [
     'SortedArray.get', 'SkipList.get', 'SkipList.set', 'Treap.get',
     'Scapegoat.get', 'SplayTree.get', 'CartesianTree.rangeMinIndex', 'WaveletTree.quantile',
+    'BPlusTree.get',
 ];
 const SIZES = [1024, 4096];
 const A2_OPTS = { sizes: SIZES, batches: 3, iters: 512, warm: 512 };
@@ -22,11 +24,11 @@ const A2_OPTS = { sizes: SIZES, batches: 3, iters: 512, warm: 512 };
 function pos(x) { return typeof x === 'number' && Number.isFinite(x) && x > 0; }
 function nnInt(x) { return Number.isInteger(x) && x >= 0; }
 
-test('A2 shape: 8 rows in ROWS order, 2 cells each, sane fields', async () => {
+test('A2 shape: 9 rows in ROWS order, 2 cells each, sane fields', async () => {
     assert.deepEqual(ROWS.map((r) => r.id), ROW_ORDER);
     assert.ok(Object.isFrozen(ROWS));
     const res = await runDisclosure(A2_OPTS);
-    assert.equal(res.rows.length, 8);
+    assert.equal(res.rows.length, 9);
     assert.ok(pos(res.floor));
     assert.deepEqual(res.grid, SIZES);
     assert.deepEqual(res.rows.map((r) => r.row), ROW_ORDER);
@@ -66,13 +68,46 @@ test('A2 controls: capBytes skips, even batches rejects, median contract', async
             assert.equal(typeof c.median, 'undefined');
         }
     }
-    assert.equal(cells, 16);
+    assert.equal(cells, 18);
     await assert.rejects(runDisclosure({ ...A2_OPTS, batches: 4 }), RangeError);
     assert.throws(() => median([]), RangeError);
     assert.throws(() => median([1, 2]), RangeError);
     const inp = [3, 1, 2];
     assert.equal(median(inp), 2);
     assert.deepEqual(inp, [3, 1, 2]);
+});
+
+test('BPlusTree.get bytes: bytesAt is the columns of the real class, 618,286 B at 2^14; the run measures that, on get', async () => {
+    const spec = ROWS[8];
+    assert.equal(spec.id, 'BPlusTree.get');
+    // V8 keeps a typed array of up to 64 bytes on its own heap, outside arrayBuffers: the scratch arrays always.
+    const outside = (bt, skip) => Object.keys(bt).filter((k) => ArrayBuffer.isView(bt[k]) && k !== skip)
+        .reduce((s, k) => s + (bt[k].byteLength > 64 ? bt[k].byteLength : 0), 0);
+    assert.equal(spec.bytesAt(16384), 618286);
+    for (const n of [3, 16, 17, 18, 130, 131, 253, 1000, 1024, 4096, 16384, 65536, 100000]) {
+        const bt = new BPlusTree(n);
+        assert.equal(spec.bytesAt(n), outside(bt), 'n=' + n);
+        // Control: without the count per child the sum is another one, wherever that column is outside the heap.
+        if (bt._nCnt.byteLength > 64) assert.notEqual(spec.bytesAt(n), outside(bt, '_nCnt'), 'n=' + n);
+    }
+    let built = 0, found = 0;
+    const res = await runDisclosure({
+        sizes: [16384], batches: 1, iters: 512, warm: 0,
+        onBuilt: (inst, rowId, n) => {
+            if (rowId !== spec.id) return;
+            built++;
+            assert.ok(inst instanceof BPlusTree && inst.size === n);
+            inst.get = (key) => {
+                const v = BPlusTree.prototype.get.call(inst, key);
+                if (v !== undefined) found++;
+                return v;
+            };
+        },
+    });
+    assert.equal(built, 1);
+    assert.equal(found, 512, 'every timed op is one get that finds its key');
+    const bytes = res.rows[8].cells[0].bytes;
+    assert.ok(bytes >= 0.9 * 618286 && bytes <= 1.1 * 618286, 'measured ' + bytes);
 });
 
 test('A2 source: imports, no TARGETS, kernels carry the LCG step', () => {
@@ -88,7 +123,7 @@ test('A2 source: imports, no TARGETS, kernels carry the LCG step', () => {
     const starts = [];
     let m;
     while ((m = re.exec(src)) !== null) starts.push({ name: m[1], at: m.index });
-    assert.ok(starts.length >= 9, 'kernels: ' + starts.length);
+    assert.ok(starts.length >= 10, 'kernels: ' + starts.length);
     const lcg = /Math\.imul\(\s*s\s*,\s*1664525\s*\)\s*\+\s*1013904223/;
     for (let i = 0; i < starts.length; i++) {
         const body = src.slice(starts[i].at, i + 1 < starts.length ? starts[i + 1].at : src.length);
@@ -135,8 +170,8 @@ test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', 
     assert.equal(childFlags.get('max-semi-space-size'), '1', 'A3 child flag max-semi-space-size=' + childFlags.get('max-semi-space-size') + ' (need 1)');
     assert.equal(childFlags.get('allocation-site-pretenuring'), false,
         'A3 child flag allocation-site-pretenuring=' + childFlags.get('allocation-site-pretenuring') + ' (need false)');
-    assert.equal(rows.length, 9);
-    for (let i = 0; i < 8; i++) {
+    assert.equal(rows.length, 10);
+    for (let i = 0; i < 9; i++) {
         assert.equal(rows[i].row, ROW_ORDER[i]);
         assert.equal(rows[i].cells.length, 2);
         for (const c of rows[i].cells) {
@@ -145,7 +180,7 @@ test('A3 GC budget: real rows 0 scavenges / 0 majors; alloc control scavenges', 
             assert.equal(c.majors, 0, rows[i].row + '@' + c.n + ' majors');
         }
     }
-    const ctl = rows[8];
+    const ctl = rows[9];
     assert.equal(ctl.row, '__allocControl');
     for (const c of ctl.cells) assert.ok(c.scavenges >= 1, 'control @' + c.n + ' scavenges=' + c.scavenges);
 });
@@ -179,15 +214,15 @@ function retentionScript(keep) {
     `;
 }
 
-test('A4 retention: all 48 built instances are collected after the run', () => {
+test('A4 retention: all 54 built instances are collected after the run', () => {
     const o = runChild(['--expose-gc'], retentionScript(false));
-    assert.equal(o.tracked, 48);
+    assert.equal(o.tracked, 54);
     assert.equal(o.live, 0);
 });
 
-test('A4 control: instances kept alive stay tracked (size 48)', () => {
+test('A4 control: instances kept alive stay tracked (size 54)', () => {
     const o = runChild(['--expose-gc'], retentionScript(true));
-    assert.equal(o.tracked, 48);
-    assert.equal(o.kept, 48);
-    assert.equal(o.live, 48);
+    assert.equal(o.tracked, 54);
+    assert.equal(o.kept, 54);
+    assert.equal(o.live, 54);
 });

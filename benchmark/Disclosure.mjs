@@ -8,10 +8,10 @@
  * Tier: REPORTED (LEDGER #40). This script gates nothing and is not part of `verify`.
  * Repo-only (benchmark/ is not in files[]). It imports only ../LogN.js and node: builtins.
  *
- * What it measures: 8 random-access op-rows from 2^14 (inside every row's gated witness
+ * What it measures: 9 random-access op-rows from 2^14 (inside every row's gated witness
  * window, the anchor) out to 1e7, where the structure no longer fits in cache. The witness
- * (test/witness.mjs) cycles a small precomputed index table, which keeps those paths warm;
- * here EVERY op draws a fresh index from an inline LCG, so the curve shows the real cache /
+ * (test/witness.mjs) cycles a precomputed index table, small for most rows, which keeps those
+ * paths warm; here EVERY op draws a fresh index from an inline LCG, so the curve shows the real cache /
  * TLB cost of a uniformly random access (Law 9). No precomputed index table exists.
  *
  * Statistic: build outside the timer (pointer members filled from a seeded shuffled key
@@ -36,7 +36,7 @@ import os from 'node:os';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import {
-    SortedArray, SkipList, Treap, Scapegoat, SplayTree, CartesianTree, WaveletTree,
+    SortedArray, SkipList, Treap, Scapegoat, SplayTree, CartesianTree, WaveletTree, BPlusTree,
 } from '../LogN.js';
 
 // ---- constants ---------------------------------------------------------------------------
@@ -155,6 +155,12 @@ function buildCartesianTree(n) {
 function buildWaveletTree(n) {
     return new WaveletTree(randomValues(n, 0x1234 ^ n));
 }
+function buildBPlusTree(n) {
+    const bt = new BPlusTree(n);
+    const p = shuffled(n, 0xB1F1 ^ n);
+    for (let i = 0; i < n; i++) bt.set(p[i], p[i]);
+    return bt;
+}
 
 // ---- bytesAt (exact layout mirrors of the LogN.js constructors) --------------------------
 
@@ -183,6 +189,15 @@ function bytesWaveletTree(n) {
     const wpl = Math.ceil(n / 32);
     const blocks = Math.ceil(wpl / 4);
     return ab(4 * L * wpl) + ab(4 * L * (blocks + 1)) + ab(8 * sigma) + ab(4 * L);
+}
+// Leaf columns 2 x 128 + 2 x 4 + 1 B per leaf row, node columns 128 + 2 x 64 + 1 B per node row. The three scratch
+// arrays (8, 16 and 32 B) stay on the V8 heap at every n, so they are not in arrayBuffers and not in this sum.
+function bytesBPlusTree(n) {
+    const leaves = n <= 16 ? 1 : n === 17 ? 2 : (n + 13) >>> 3;
+    let nodes = 0;
+    for (let x = leaves; x > 1; nodes += x) x = x < 16 ? 1 : x >>> 3;
+    return ab(128 * leaves) * 2 + ab(4 * leaves) * 2 + ab(leaves) +
+        ab(128 * nodes) + ab(64 * nodes) * 2 + ab(nodes);
 }
 
 // ---- kernels (hot; one per row, monomorphic) ---------------------------------------------
@@ -280,6 +295,15 @@ function kernelWaveletTreeQuantile(wt, n, iters) {
     LCG[0] = s;
 }
 
+function kernelBPlusTreeGet(bt, n, iters) {
+    let s = LCG[0];
+    for (let i = 0; i < iters; i++) {
+        s = (Math.imul(s, 1664525) + 1013904223) | 0;
+        SINK[0] += bt.get(((s >>> 8) * n) / 16777216 | 0);
+    }
+    LCG[0] = s;
+}
+
 // Must-fail control for the GC counter: the SortedArray.get kernel plus ONE Float64Array(16) per op.
 function allocControlKernel(sa, n, iters) {
     let s = LCG[0];
@@ -299,7 +323,7 @@ function row(id, name, op, gatedTop, bytesAt) {
 }
 
 /**
- * The 8 disclosed rows, in order. name / op equal the matching test/witness.mjs MEMBERS entry;
+ * The 9 disclosed rows, in order. name / op equal the matching test/witness.mjs MEMBERS entry;
  * gatedTop = the max of that member's witness sweep (the gated window's top).
  */
 export const ROWS = Object.freeze([
@@ -311,6 +335,7 @@ export const ROWS = Object.freeze([
     row('SplayTree.get', 'SplayTree', 'get', 131072, bytesSplayTree),                   // 2^17, witness.mjs SP_GET_SWEEP
     row('CartesianTree.rangeMinIndex', 'CartesianTree', 'rangeMinIndex', 262144, bytesCartesianTree), // 2^18, witness.mjs CT_SWEEP
     row('WaveletTree.quantile', 'WaveletTree', 'quantile', 262144, bytesWaveletTree),   // 2^18, witness.mjs WT_SWEEP
+    row('BPlusTree.get', 'BPlusTree', 'get', 65536, bytesBPlusTree),                    // 2^16, witness.mjs BP_GET_SWEEP
 ]);
 
 // Build + kernel per ROWS index (internal; ROWS stays the published descriptor).
@@ -323,6 +348,7 @@ const RUNNERS = [
     { build: buildSplayTree, kernel: kernelSplayTreeGet },
     { build: buildCartesianTree, kernel: kernelCartesianTreeRangeMinIndex },
     { build: buildWaveletTree, kernel: kernelWaveletTreeQuantile },
+    { build: buildBPlusTree, kernel: kernelBPlusTreeGet },
 ];
 const CONTROL_ROW = Object.freeze({
     id: '__allocControl', name: 'SortedArray', op: 'get+Float64Array(16)', gatedTop: 0,

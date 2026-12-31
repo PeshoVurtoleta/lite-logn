@@ -224,6 +224,15 @@ export function renderHtml(payload) {
                 sl.counterFoil.cannotAnswer.join(' / ') + '). Disclosed MAX single insert = ' +
                 num(sl.maxSingleOp) + ' ns (SkipList is EXPECTED O(log n), not gated).';
         }
+        // A band edge that is not a number: no calibration is entered for that row (see D1 in Dimensions.mjs).
+        const noBand = [];
+        for (const m of subjects) {
+            for (const o of get(m, 'D1').ops) if (typeof o.slopeLo !== 'number') noBand.push(rowOf(m, o));
+        }
+        if (noBand.length > 0) {
+            note += ' No slope band is calibrated yet for ' + noBand.join(', ') + ': such a row reads off ' +
+                'whatever its fit, until its band is entered in the witness.';
+        }
         sections.push(section('D1 -- O(log n) Witness fit', note, chart,
             tableRows(['op-row', 'r2', 'slope', 'slope band', 'on line?', 'foil r2', 'foil off?', 'foil'], rows)));
     }
@@ -334,7 +343,7 @@ export function renderHtml(payload) {
                 lf, num(r.nearFullNs), io];
         });
         sections.push(section('D7 -- Scalability across key types + load factors + insertion order',
-            'lite-logn members are numeric substrates: string + object keys read n/a (never 0). Load factors 0.3/0.5/0.7/0.9. Insertion order (sorted / random / adversarial-reverse) applies to the comparison-ordered BinaryHeap + SkipList + Treap + Scapegoat; the index-addressed Fenwick + SegmentTree read n/a (positional, order-invariant).',
+            'lite-logn members are numeric substrates: string + object keys read n/a (never 0). Load factors 0.3/0.5/0.7/0.9. Insertion order (sorted / random / adversarial-reverse) applies to the heaps, SkipList and the search trees (Treap, Scapegoat, SplayTree, BPlusTree); every other member reads n/a.',
             null, tableRows(['member', 'int ns/op', 'string', 'object', 'load 0.3/0.5/0.7/0.9', '99% full', 'insert sorted/random/adv (ns/op)'], rows)));
     }
 
@@ -347,7 +356,7 @@ export function renderHtml(payload) {
             return [m, num(r.churn.nsPerOp), ordered];
         });
         sections.push(section('D8 -- Workload micro-benchmarks',
-            'Churn (insert/delete or update the same keys -- all members) + ordered scan (successor + rangeIter -- SkipList + Treap + Scapegoat). Inapplicable workloads read n/a.',
+            'Churn (insert/delete or update the same keys -- all members) + ordered scan (successor + rangeIter -- the ordered maps only). Inapplicable workloads read n/a.',
             null, tableRows(['member', 'churn ns/op', 'ordered (successor / range-scan)'], rows)));
     }
 
@@ -367,12 +376,12 @@ export function renderHtml(payload) {
                     r.zeroAlloc ? 'yes' : 'NO'];
             });
             const exclRows = Object.keys(excl).map((m) => [m, String(excl[m])]);
-            sections.push(section('clear() invariance witness (6 members)',
+            sections.push(section('clear() invariance witness (' + cw.members.length + ' members)',
                 'clear() returns each structure to its pristine EMPTY invariant (heap/list size 0; the ' +
                 'index-addressed Fenwick/SegmentTree accumulators zeroed), retains the fixed backing ' +
                 'store (bytes delta 0 across ' + firstCycles + ' fill/clear cycles -- zero-alloc), and ' +
-                'leaves it reusable (a refill after clear brings the content back up). All six SUBJECTS ' +
-                'carry a real clear(); the EXCLUDED table names what is out of scope and why (the private ' +
+                'leaves it reusable (a refill after clear brings the content back up). Every member ' +
+                'listed carries a real clear(); the EXCLUDED table names what is out of scope and why (the private ' +
                 'NodePool free-list, and the read/traverse surface -- named with a reason, never dropped).',
                 null,
                 tableRows(['member', 'size after clear', 'pristine', 'reusable', 'cycles', 'bytes delta', 'zero-alloc'], rows) +
@@ -393,7 +402,9 @@ export function renderHtml(payload) {
                 'full-height walk -> O(log n) WORST-case; the randomized SkipList (towers) and Treap ' +
                 '(priority heap) make their bound O(log n) EXPECTED (never worst-case) with a DISCLOSED ' +
                 'max-single-insert tail; the DETERMINISTIC Scapegoat is O(log n) WORST-case on get and ' +
-                'O(log n) AMORTIZED on set/delete (an occasional rebuild absorbs the imbalance). peek/topKey ' +
+                'O(log n) AMORTIZED on set/delete (an occasional rebuild absorbs the imbalance); the ' +
+                'DETERMINISTIC BPlusTree is O(log n) WORST-case on get, set and delete (a split, a share or ' +
+                'a fuse touches a fixed number of rows per level). peek/topKey ' +
                 'are O(1) getters, deliberately NOT witness ops, so they are not in this table.',
                 null, tableRows(['op-row', 'honesty class'], rows)));
         }
