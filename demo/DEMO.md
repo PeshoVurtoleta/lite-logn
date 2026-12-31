@@ -1,8 +1,8 @@
 # lite-logn demo -- blueprint (DEMO.md)
 
 Repo-only dev artifact (NEVER in package.json `files[]`). The demo demonstrates 16 of the
-20 shipped members of `../LogN.js` (WaveletTree, CartesianTree, LinkCutTree, EulerTourTree
-are not in the demo yet) across four thematic scenes, refactored onto the proven 4-file
+21 shipped members of `../LogN.js` (WaveletTree, CartesianTree, LinkCutTree, EulerTourTree,
+BPlusTree are not in the demo yet) across four thematic scenes, refactored onto the proven 4-file
 architecture of the lite-o1 demo. The version is read live from the three trinity sites,
 never pinned in this doc. `LogN.js` stays BYTE-IDENTICAL:
 the demo READS the shipped classes, never modifies or re-implements them.

@@ -9,8 +9,8 @@ Numbering note: entries are numbered once, in section order (A #1-#16, B #17-#31
 D #41-#47, E #48-#51, F #52-#59). #60 and #61 (end of D) and #62 (end of E), #63 and #65 (end of
 C), #64 (end of B), #66 and #84 (end of A), #67 (end of B), #68 (end of C), #69 (end of C), #70 (end of D),
 #71 (end of B), #72 and #73 (end of C), #74, #75, #76, #77, #79 and #80 (end of B), #78 (end of D), #81 (end of B),
-#82 (end of C), #83, #85 and #86 (end of B) were added after the first pass. A new entry takes the next
-free number (#87 on) and is placed at the end of its section;
+#82 (end of C), #83, #85, #86 and #87 (end of B) and #88 (end of C) were added after the first pass. A new
+entry takes the next free number (#89 on) and is placed at the end of its section;
 existing numbers never move. Sources: `decisions/NNNN-*.md` = the 24 ADRs;
 RESEARCH = `RESEARCH.md` (12.2 = "Lessons (new for the suite)", 14 = cache-conscious intake,
 17 = the C2 Eytzinger research burst); ROADMAP =
@@ -262,6 +262,11 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     rungU/builds/UD.mjs d3001c84); RESEARCH 24; ROADMAP section 11 (C1); amended 2026-12-30 from
     .handoff/research/bplustree/rungV/NOTES.md and its second reading,
     .handoff/bplus/evidence/u1/REPORT-u1.md; decisions/0024-bplustree.md.*
+
+    2026-12-31, landing (for 1.7.0): the release gate `test/tools/TreeAB.mjs gate`, one run on
+    LogN.js 7ab2d305 (node v26.8.2, one Apple M4 Pro, load1 1.71 -> 1.73), read CLEAR, 16 of 16 cells;
+    in the same run, filling in rising key order, `SplayTree` was 7.0 times (1e5 keys) and 8.5 times (1e6)
+    faster than `BPlusTree` (reported, no bar).
 
 ---
 
@@ -752,6 +757,14 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     Lesson: a claim about a callback needs at least two callbacks and fractional numbers before it is measured.
     Limits (law 8): one host, one architecture. What one callback costs is not gated, because it differs by Node line.
 
+87. **A benchmark dispatch that ends in a silent `else` times the wrong class.**
+    The ordered scan of `SortedArray` (D8) timed a `SkipList`: the dispatch had no branch of its own and
+    the last `else` took it. Results made before the fix show the `SkipList` time in that cell.
+    Fixed in the unit that added `BPlusTree` to the bench (repo only; no shipped code): that dispatch and
+    the insertion orders (D7) now throw for a member they do not know, and tests check which class each
+    times. Lesson: a per-member dispatch ends in a throw, and a test names the class it times.
+    *Source: commit 1f92e71; benchmark/Dimensions.mjs; test/Bench.test.mjs.*
+
 ---
 
 ## C. Measurement and witness lessons
@@ -1093,6 +1106,15 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     *Source: .handoff/evidence/nd4/demo/ (diag1.log; r1/run.log, r1/run3.log, r1/pad.mjs);
     demo/Demo.test.mjs; .handoff/evidence/nd5p/ (probe/, coder/, lanes-r1/); .handoff/PLAN-nd5p.md.*
 
+88. **A lookup order that repeats makes the small sizes look cheap, and the line bends.**
+    The first witness lane of `BPlusTree.get` went through one shuffled order of the keys again and
+    again. Its calibration was refused: 0 of 15 fits reached the R^2 floor, because small trees read too
+    cheap. The lane now draws each key at random from the whole tree, with an order that does not repeat
+    inside a batch of 200,000; 15 of 15 fits then reached the floor (R^2 0.9632 .. 0.9778; node v26.8.2,
+    one Apple M4 Pro). The floor was not touched.
+    Lesson: check the key stream of a lane before its band; change the lane, never the floor (law 7).
+    *Source: commit 1f92e71; test/witness.mjs; .handoff/bplus/w/ev-diag/.*
+
 ---
 
 ## D. Test-gate lessons
@@ -1224,7 +1246,7 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     #45 asked for a snapshot of every column, but some doors sit after a scratch write, a splay or a
     path-halving step. Maintainer rulings (Q-N-D3): R1 (2026-12-12, extended 2026-12-25) scratch is not
     state; R2 (2026-12-25) a rejected op may reshape if contents, sizes and edges are unchanged. The
-    whole list, 18 doors:
+    whole list, 24 doors (18 before `BPlusTree`):
     - Scratch, magnitude-budget door: `Fenwick.set` / `setFrom` (`_acc`); `Fenwick2D.update` / `set`
       (`_mag[1]`). `_mag[0]` and the 1D `_mag[1]` stay byte-exact.
     - Scratch, descent path: `SkipList.set` of a new key on a full pool and `delete` of an absent key
@@ -1237,12 +1259,16 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
       is about the forest, not the splay shape.
     - `PairingHeap` / `FibonacciHeap` `decreaseKey` (wrong owner, wrong direction) and `remove` (wrong
       owner), on an alias chain of two hops or more: `_alias` path halving; every id keeps its owner.
+    - Scratch, `BPlusTree` (R1): `set` with a bad key or value (`_sF64`); `delete`, `has` and `rank` with a
+      bad key (`_sF64[0]`); `set` of a new key on a full tree and `delete` of an absent key (`_sF64`,
+      `_pNode`, `_pIdx`).
     Every other door is byte-exact. A read miss is not a rejected op; a bad argument to a read is.
+    Amended 2026-12-31: the six `BPlusTree` doors, 24 in total (ADR 0024).
     Amended 2026-12-26 by #80 (maintainer ruling): `WaveletTree.rebuildFrom` on a LATER call, only for a
     source that changes between its two reads: elements of `_srcScratch` and `_sortScratch`. The gate
     below has no such source; `test/WaveletRebuildReject.test.mjs` checks that case.
     Measured before the gate was written: a discovery probe (254201 calls, 241841 of them threw, node
-    v26.8.2, untimed) found writes on exactly these 18 rejecting doors.
+    v26.8.2, untimed) found writes on exactly 18 rejecting doors, the ones before `BPlusTree`.
     Gate (DETERMINISTIC, `npm test`): `test/RejectedOpSnapshot.test.mjs` diffs every own field by
     reflection, reads the doors from the source (a method + builder pair with no case is red), keys
     each exemption by door, keeps an oracle for each reshaping door, and turns a stale exemption red.
@@ -1345,7 +1371,9 @@ Finding ids (F1, S7, DM2 ...) are those of ROADMAP sections 8-10.
     2026-12-29: C1's research burst is done and the class is approved (#84). The ADR is still owed
     before any code.
 
-    2026-12-30: the ADR is written (decisions/0024-bplustree.md). The class itself is not built yet.
+    2026-12-30: the ADR is written (decisions/0024-bplustree.md).
+
+    2026-12-31: the class is built (commit 5f118ac, 2026-12-30), for 1.7.0.
 
 59. **Known stale text and disclosed limits.**
     decisions/0022 (D-ETT3) still says the `_arcHash` mask is applied as `(h & _arcMask) >>> 0`;

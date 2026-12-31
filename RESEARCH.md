@@ -318,8 +318,8 @@ log, so they do not belong here:
   it needs strict per-op worst-case that Scapegoat's amortization cannot provide.
 - **LSM-tree and disk B-trees** -- O(log n) but block/disk-oriented; a different niche (a `lite-store`-adjacent
   package), out here. **An in-memory B+ tree is inside the boundary** (cache-conscious ordered map; maintainer,
-  2026-12-27), and `BPlusTree` is approved to be built (2026-12-29; section 24, LEDGER #84). ADR:
-  decisions/0024-bplustree.md.
+  2026-12-27), and `BPlusTree` was approved (2026-12-29; section 24, LEDGER #84) and built (2026-12-30,
+  for 1.7.0). ADR: decisions/0024-bplustree.md.
 
 If a sibling "sub-logarithmic but not constant" family (vEB and friends) is ever wanted, it is its own
 package. lite-logn holds the line at the logarithm, just as lite-o1 holds it at the constant.
@@ -826,7 +826,7 @@ The price:
 The witness claim would be the same `a + b*log2 n` class as the other
 ordered members, with a **shallower slope per level** than Treap /
 Scapegoat. Reversing the exclusion is a maintainer decision (ROADMAP 11,
-C1). *(Given 2026-12-27; the class was approved 2026-12-29, section 24.)*
+C1). *(Given 2026-12-27; the class was approved 2026-12-29, section 24, and built 2026-12-30.)*
 
 ### 14.2 E2 16-key range scan from a random start (ns per key returned)
 
@@ -1548,6 +1548,8 @@ end and returns `hi - C[code]`: half the `_rank1` calls. `select` starts its cli
 **Before any change:** a ruling, parity with a frozen build, and an interleaved A/B on `rank` and `select`.
 
 ## 24. C1 `BPlusTree`: the research burst (2026-12-29) -- APPROVED, ADR 0024
+
+Status (2026-12-31): built (2026-12-30), for 1.7.0. The text below is the burst as it was.
 
 Question: does a fixed-capacity, zero-GC, typed-array B+ tree earn a place beside `Treap`, `Scapegoat`, `SkipList` and
 `SortedArray`? Ruled yes. Evidence: `.handoff/research/bplustree/` (local, not in git): PROGRESS.md, and the build the

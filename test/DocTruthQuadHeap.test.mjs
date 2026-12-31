@@ -126,8 +126,8 @@ test('T2 word counts', () => {
     for (const n of ['README.md', 'llms.txt', 'GUIDE.md']) {
         for (const w of ['twenty-five', '25 gated', '24 gated']) assert.equal(countOcc(f[n], w), 0, w + ' in ' + n);
     }
-    assert.equal(countOcc(f['README.md'], 'twenty-six'), 3, 'twenty-six in README.md');
-    assert.equal(countOcc(f['README.md'], 'As of v1.6.0 the witness gates twenty-six'), 1);
+    assert.equal(countOcc(f['README.md'], 'twenty-seven'), 3, 'twenty-seven in README.md');
+    assert.equal(countOcc(f['README.md'], 'As of v1.7.0 the witness gates twenty-seven'), 1);
 });
 
 // ======================================================================================
@@ -136,14 +136,17 @@ test('T3 structure and placement', () => {
     const llms = read('llms.txt');
     const guide = read('GUIDE.md');
     const chlog = read('CHANGELOG.md');
-    assert.equal(countLines(md, /twenty members/), 5, 'twenty members lines README.md');
-    assert.equal(countLines(guide, /twenty members/), 2, 'twenty members lines GUIDE.md');
-    for (const [n, t] of [['README.md', md], ['llms.txt', llms], ['GUIDE.md', guide]]) assert.equal(countOcc(t, 'twenty-one'), 0, 'twenty-one in ' + n);
+    assert.equal(countLines(md, /twenty members/), 0, 'twenty members lines README.md');
+    assert.equal(countLines(guide, /twenty members/), 0, 'twenty members lines GUIDE.md');
+    assert.equal(countLines(md, /twenty-one members/), 4, 'twenty-one members lines README.md');
+    assert.equal(countLines(guide, /twenty-one members/), 2, 'twenty-one members lines GUIDE.md');
 
     const heads = md.split('\n').reduce((a, l) => { if (/^```/.test(l)) a.fence = !a.fence; else if (!a.fence && /^#{1,3} /.test(l)) a.list.push(l); return a; }, { fence: false, list: [] }).list;
     assert.equal(heads.filter((l) => /^## /.test(l)).length, 13, '## headings');
-    assert.equal(heads.filter((l) => /^### /.test(l)).length, 28, '### headings');
-    assert.deepEqual(heads, HEADINGS_AT_HEAD, 'README heading list is byte-identical to the one at HEAD');
+    assert.equal(heads.filter((l) => /^### /.test(l)).length, 29, '### headings');
+    assert.deepEqual(heads, HEADINGS_EXPECTED, 'README heading list is the pinned one');
+    // control: the list without BPlusTree fails.
+    assert.throws(() => assert.deepEqual(heads, HEADINGS_EXPECTED.filter((l) => l !== '### BPlusTree')));
     assert.equal(countOcc(md, '### QuadHeap'), 0);
 
     assert.equal(countOcc(md, 'log_4 n'), 1, 'log_4 n in README.md');
@@ -185,8 +188,8 @@ test('T4 figures that must stay out', () => {
     }
 });
 
-// README headings (## / ### / #, outside fences) at HEAD 9343416, frozen here.
-const HEADINGS_AT_HEAD = [
+// README headings (## / ### / #, outside fences): those of HEAD 9343416 plus "### BPlusTree".
+const HEADINGS_EXPECTED = [
     "# @zakkster/lite-logn",
     "## The O(log n) toolkit the ecosystem was missing",
     "## Table of contents",
@@ -224,6 +227,7 @@ const HEADINGS_AT_HEAD = [
     "### CartesianTree",
     "### LinkCutTree",
     "### EulerTourTree",
+    "### BPlusTree",
     "## Zero-GC design notes",
     "## Testing",
     "## What this is not",

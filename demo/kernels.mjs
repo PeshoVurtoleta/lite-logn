@@ -1,8 +1,8 @@
 // @zakkster/lite-logn -- demo hot kernels (repo-only dev artifact, NEVER shipped).
 //
 // Pure, zero-allocation-after-warmup world factories + per-op step kernels that wrap the REAL
-// shipped classes of ../LogN.js, across four thematic scenes covering 16 of the 20 shipped
-// members (WaveletTree, CartesianTree, LinkCutTree, EulerTourTree are not in the demo yet). This
+// shipped classes of ../LogN.js, across four thematic scenes covering 16 of the 21 shipped
+// members (WaveletTree, CartesianTree, LinkCutTree, EulerTourTree, BPlusTree are not in the demo yet). This
 // module is imported by BOTH:
 //   - demo/index.html    (the browser rAF loop -- the visualization state IS these classes)
 //   - demo/Demo.test.mjs (the honesty gate -- faithfulness + version-trinity + 0-B/op + pins)

@@ -48,6 +48,8 @@ SUBTREE folds -- v's side of edge (v, p) -- in EXPECTED O(log n) with ZERO alloc
 Euler tour as a parent-pointer TREAP so the reads are NON-mutating. LCT folds PATHS; ETT folds SUBTREES and
 COMPONENTS. LCT or ETT? Path fold / evert -> LinkCutTree; subtree or component fold, read-only connectivity
 -> EulerTourTree).
+v1.7.0 adds BPlusTree (the family's SIXTH ordered map: a fixed-capacity B+ tree whose reads and writes are all
+worst-case O(log n)).
 The roster (one member per session, each landing append-only):
 
 - BinaryHeap (v0.1.0)  -- an INDEXED binary heap (addressable priority queue): a
@@ -57,12 +59,14 @@ The roster (one member per session, each landing append-only):
   O(1); nothing allocated per op. The reverse-index map makes changeKey / remove
   addressable by a caller-supplied entity id. The cleanest witness in the family
   and the one that calibrates the shared R^2 floor + slope band gate (pop).
-  `QuadHeap` is its 4-ary preset: a second exported class (not a twenty-first
-  member), standalone, same surface and same throws. O(log n) worst case with
+  `QuadHeap` is its 4-ary preset: a second exported class (a preset of BinaryHeap,
+  not a member of its own), standalone, same surface and same throws. O(log n) worst case with
   log_4 n levels (half of BinaryHeap's); pop up to 4 compares per level (same
   total), push / changeKey-up 1 per level (half). forEach / iterator order is
   heap-array order, unspecified and can differ from BinaryHeap's for the same
   inputs; the pop KEY sequence is equal, ids differ only among equal keys.
+  When several entries in a heap have the same key, which of them comes out first is not promised and may change
+  between versions. This holds for all five heaps and for `QuadHeap`.
 - Fenwick / BIT (v0.2.0) -- BOTH point-update AND prefix-sum in O(log n) over a
   single flat `Float64Array` via the lowest-set-bit walk (`i & -i`); rangeSum is
   two prefix walks. 0-based public indices; 1-based internally (`_t[0]` the unused
@@ -134,10 +138,12 @@ The roster (one member per session, each landing append-only):
   A READ MUTATES: get / has / successor / predecessor SPLAY and bump the iteration version, so
   an in-flight rangeIter fails closed even on a read; rangeIter / forEach / [Symbol.iterator]
   are NON-splaying in-order walks (re-descend by key each step, leave _root + _version byte-
-  identical) -- so they cost O(n * depth) (forEach / iterator) or O((k+1) * depth) (rangeIter):
-  O(n log n) on a balanced / used tree, but O(n^2) on a COLD tree built by pure sorted insertion
-  with no intervening access (splay a key, or insert in mixed order, to keep it shallow before a
-  full walk). delete splays the target up then JOINS its subtrees (splay the max of the left
+  identical) -- so they cost O(n * depth) (forEach / iterator) or O((k+1) * depth) (rangeIter).
+  The ORDER of the earlier accesses decides the depth. After filling in rising or falling key order
+  the tree is a chain: a full walk visits about n/2 nodes per key, O(n^2) in all. Accesses in key
+  order (get rising or falling, successor rising) build the full chain again, also in a tree that
+  was filled at random. One access does not make it shallow. Accesses in mixed order do (counted,
+  n = 1,024 to 65,536: after n/10 random gets a walk visits about 13 to 22 nodes per key). delete splays the target up then JOINS its subtrees (splay the max of the left
   subtree, hang the right subtree off it). AMORTIZED + DETERMINISTIC (no RNG): a single cold
   deep access can splay an O(n) chain, DISCLOSED by the witness, never gated. This is the LEAN
   member: deliberately NO rank / select / split / merge (the documented asymmetry vs Treap /
@@ -267,8 +273,8 @@ The roster (one member per session, each landing append-only):
   family's FIFTH ordered structure (after SkipList / Treap / Scapegoat / SplayTree); its
   differentiator is CONTIGUOUS storage. get / has / rank / successor / predecessor are O(log n) via
   ONE shared branch-free lower-bound binary search (`_lb`); select / keyAt / valueAt are O(1) (a raw
-  array index) and min / max are O(1) (index 0 / size-1); forEach is the fastest in the family (a
-  straight cache-friendly scan, no pointer-chasing). The honest cost is O(n) set (insert-with-shift)
+  array index) and min / max are O(1) (index 0 / size-1); forEach is one
+  straight cache-friendly scan (no pointer-chasing). The honest cost is O(n) set (insert-with-shift)
   and delete (shift-down): a `copyWithin` in the preallocated column -- no temp, no spread, still
   0 B/op. Unique keys; set() UPDATES the value in place when the key exists (O(log n), no shift).
   Keys AND values are finite numbers (typeof-guarded FIRST, before coercion -- Symbol / BigInt / NaN
@@ -430,6 +436,18 @@ The roster (one member per session, each landing append-only):
   an edge; `setValue` throws on a bad id, a non-finite value, (gcd) a negative / non-integer, or (sum) an
   over-bound magnitude; `capacity` an integer in [1, ETT_MAX_CAPACITY] (2^28). NO path fold and NO evert
   (LinkCutTree's job); NO forEach / iterator. Zero allocation on every hot op.
+
+- BPlusTree (v1.7.0) -- a fixed-capacity B+ tree: an ordered map (number key -> number value) with 16 entries
+  per leaf and 16 children per node in typed arrays, and linked leaves. get / has / set / delete / rank /
+  select / successor / predecessor are WORST-case O(log n), splits and merges included; it is the only ordered
+  map here whose get, set and delete all are. rangeIter is O(log n + k), forEach O(n), clear O(1). A write
+  touches at most 2L + 2 rows (set) or 2L (delete; 1 in a one-leaf tree), L = the number of levels. No split /
+  merge of trees. Capacity 1 to 2^26 - 1, fixed, all memory taken in the constructor: 37.7 B per entry at
+  capacity 65,536, at most 40 B per entry from capacity 253 up (by formula to 2,000,000); smaller trees can need
+  more. Allocation: set / delete / has / rank are 0 B/op in an ordinary caller; get / select / successor /
+  predecessor may box one 16 B number per fractional answer; a call V8 does not inline can also box each
+  fractional argument (a crowded caller can read up to 48 B per delete + set). Keys and values are finite
+  numbers; fail closed. See decisions/0024-bplustree.md.
 
 ## Exports (from the single main file LogN.js)
 
@@ -665,12 +683,14 @@ The roster (one member per session, each landing append-only):
     undefined with no bump). A returned key ends at the root; when none exists the closest node
     stays there.
   - `rangeIter(lo, hi)` -> IterableIterator<number>. Keys in [lo, hi] INCLUSIVE, ascending; a
-    NON-splaying, VERSION-STAMPED in-order walk (leaves _root + _version byte-identical). Bounds
+    NON-splaying, VERSION-STAMPED in-order walk (leaves _root + _version byte-identical).
+    O((k+1) * depth) for k keys: O(n) per key on a chain (see the class entry above). Bounds
     may be +-Infinity; NaN or lo > hi throws; any mutation mid-iteration (INCLUDING a get/has,
     since reads splay) throws `[lite-logn]`; a change made before the first `next()` is not
     detected.
   - `size` / `capacity` getters; `clear()` -> this; `forEach(fn)` and `[Symbol.iterator]()`
-    are NON-splaying ascending-key walks (forEach passes (key, value, tree)).
+    are NON-splaying ascending-key walks (forEach passes (key, value, tree)). Each is
+    O(n * depth): O(n^2) on a chain (see the class entry above).
 - `BinomialHeap` -- class. The family's first MERGEABLE priority queue: a forest of binomial
   trees whose defining op is `meld` in O(log n). LEAN + NON-ADDRESSABLE (no decreaseKey /
   remove / rank / select); the id is an OPAQUE Uint32 payload in [0, 2^32).
@@ -810,7 +830,7 @@ The roster (one member per session, each landing append-only):
 - `SortedArray` -- class. A DYNAMIC read-optimized ordered map (key -> value) over two parallel
   SORTED `Float64Array` columns: O(log n) get / has / rank / successor / predecessor via one shared
   lower-bound search, O(1) select / keyAt / valueAt / min / max, O(n) set / delete (in-place
-  `copyWithin` shift, 0 B/op). Unique keys; the fastest forEach in the family. Keys AND values are
+  `copyWithin` shift, 0 B/op). Unique keys; forEach is one contiguous scan. Keys AND values are
   finite numbers (typeof-guarded first; NaN / +-Infinity / non-number / Symbol / BigInt fail closed).
   - `new SortedArray(capacity)` -- capacity an integer in [1, 2^31-1], frozen at ctor. Allocates the
     two `Float64Array(capacity)` columns once. Throws when capacity exceeds `SA_MAX_CAPACITY`.
@@ -1044,6 +1064,32 @@ The roster (one member per session, each landing append-only):
     alloc), instance reusable.
   - `capacity` getter -> the fixed vertex count; `kind` getter -> `'min'` | `'max'` | `'sum'` | `'gcd'`;
     `edges` getter -> the number of edges currently in the forest. All O(1).
+- `BPlusTree` -- class. A fixed-capacity B+ tree ordered map (number key -> number value); worst-case
+  O(log n) reads and writes. Keys are unique.
+  - `new BPlusTree(capacity)` -- capacity the exact max live entries, an integer in [1, 2^26-1]. All memory
+    is taken here. A bad capacity throws RangeError.
+  - `get(key)` -> value | undefined. Worst-case O(log n). Absent: undefined. A non-finite key throws.
+  - `has(key)` -> boolean. Worst-case O(log n). A non-finite key throws.
+  - `set(key, value)` -> this. Insert, or update the value in place if key exists. Worst-case O(log n).
+    Throws (no-op) on a non-finite key or value (the key is reported first), or a new key on a full tree. An
+    update works on a full tree.
+  - `delete(key)` -> boolean (idempotent: false if absent). Worst-case O(log n). A non-finite key throws.
+  - `rank(x)` -> number. The count of stored keys strictly less than x, in [0, size]; x need not be stored.
+    Worst-case O(log n). A non-finite x throws.
+  - `select(k)` -> number | undefined. The k-th smallest KEY (0-based); undefined if k is out of [0, size).
+    Worst-case O(log n). A non-integer k throws.
+  - `successor(key)` / `predecessor(key)` -> number | undefined. STRICT next / previous key; key need not be
+    stored; undefined if none. Worst-case O(log n). A non-finite key throws.
+  - `rangeIter(lo, hi)` -> IterableIterator<number>. Keys in [lo, hi] INCLUSIVE, ascending, O(log n + k).
+    Bounds may be +-Infinity; NaN or lo > hi throws at the call. VERSION-STAMPED: after a write (an overwrite
+    and clear() included) the next step of an unfinished walk throws `[lite-logn]`; a change made before the
+    first `next()` is not detected. Allocates the iterator and each step result.
+  - `forEach(fn)` -> void. (key, value, tree) in ascending key order, O(n). NOT version-stamped: overwriting
+    values inside fn works; adding or removing keys there may make the walk skip or repeat entries. Each
+    number passed to fn that is not a 32-bit integer can cost a 16-byte object where V8 does not inline fn.
+  - `clear()` -> this. O(1), keeps the capacity.
+  - `size` / `capacity` getters. O(1). There is no `[Symbol.iterator]`, no min / max method (use `select(0)` /
+    `select(size - 1)`) and no build factory.
 
 Member exports (one tree-shakeable class each) are appended here as each member
 ships.

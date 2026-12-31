@@ -1704,7 +1704,7 @@ projections for lite-logn's tuned code, not measurements of it.
 
 | id | item | needs | size |
 | --- | --- | --- | --- |
-| C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (16 entries per leaf, 16 children per node, linked leaves, private node pool) | approved 2026-12-29 (LEDGER #84; RESEARCH 24); ADR 0024 written 2026-12-30; next: build | large |
+| C1 | `BPlusTree`: fixed-capacity, zero-GC typed-array B+tree (16 entries per leaf, 16 children per node, linked leaves, private node pool) | approved 2026-12-29 (LEDGER #84; RESEARCH 24); ADR 0024 written 2026-12-30; BUILT 2026-12-30, for 1.7.0 | large |
 | C2 | `EytzingerArray`: static, read-optimised sibling of `SortedArray` (O(n) build from sorted input; `k = 2k + (e[k] < x)`) | none -- DECLINED 2026-12-10 (research burst logn-eytz; LEDGER #72; RESEARCH 17). `keyAt` / `select` would have stayed O(1) (RESEARCH 17.1) | small-medium |
 | C3 | `QuadHeap`, the standalone 4-ary preset of BinaryHeap (MinMaxHeap out) | none -- LANDED, released in 1.6.0 (ADR 0023; LEDGER #66 - #68) | small |
 | C4 | Witness disclosure: a published, ungated random-access curve beyond each gated window (1e5 -> 1e7) | none -- LANDED 2026-12-06, released in 1.5.4 (REPORTED; README "Beyond the gated window") | small |
@@ -1723,10 +1723,10 @@ projections for lite-logn's tuned code, not measurements of it.
    layout loses to `SortedArray.get` at 4e6 / 1e7 on this host (PRELIMINARY). Not a step any
    more; see "Declined" and the Q-E14 lead below.
 4. **C1:** research done, approved 2026-12-29. ADR 0024 and the build plan are written
-   (2026-12-30). Next: build, on the maintainer's word.
+   (2026-12-30). Built the same day; gates, timings and docs done 2026-12-31, for 1.7.0.
 5. **C5** at any time (docs only).
 
-### C1 -- what must be true before code
+### C1 -- what had to be true before code (CLOSED 2026-12-30: the class is built)
 
 - **Boundary decision recorded: DONE 2026-12-27.** RESEARCH section 4 says it:
   in-memory B+ tree IN (cache-conscious ordered map); LSM / disk B-trees OUT.
@@ -1741,7 +1741,8 @@ projections for lite-logn's tuned code, not measurements of it.
   - the max-single-op disclosure for cascading splits (worst-case class: a
     cascade is bounded by the height).
 - **Witness claim.** The same `a + b*log2 n` class as Treap / Scapegoat,
-  with a shallower slope per level. The foil is Treap on the same keys.
+  with a shallower slope per level. The foil is an O(n) linear scan; `Treap` is printed beside the row
+  and gates nothing (ADR 0024).
   Gate over a cache-resident window as the SkipList gate does; C4 publishes
   the curve beyond it.
 - **Differential oracle** against `SortedArray`, plus a torture lane at

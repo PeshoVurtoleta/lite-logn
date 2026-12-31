@@ -34,9 +34,10 @@ things a real consumer feels:
   lookup + stride sweep), labelled PROXY (no native perf counters).
 - D5 Bundle size + tree-shaking -- esbuild min + gzip, single import << all import.
 - D6 GC pressure -- the 0 B/op gate as a measured curve over n = 1e3..1e6, PER
-  op-row (7 kernels across the four members).
+  op-row (the 27 op-rows of `Matrix.OP_ROWS`, across the 21 members).
 - D7 Scalability across key types + load factors + insertion order (incl. an
-  ADVERSARIAL reverse order for the comparison-ordered BinaryHeap + SkipList).
+  ADVERSARIAL reverse order for the order-sensitive members: the heaps, SkipList and the
+  search trees).
 - D8 Workload micro-benchmarks (churn / ordered scan).
 
 ## Witness-as-dimension-1
@@ -95,9 +96,10 @@ across all benchmark / report / METHODOLOGY surfaces:
 
 ## The disclosure curve (beyond the gated window)
 
-`benchmark/Disclosure.mjs` (`npm run bench:disclose`) times 8 op-rows from 2^14 to 1e7 with a fresh
-LCG index per op, because the gated witness kernels cycle a precomputed target set (1024 random targets, or for SplayTree a
-permutation of its n <= 2^17 resident keys) that stays cache-warm. Its tier is REPORTED (a
+`benchmark/Disclosure.mjs` (`npm run bench:disclose`) times 9 op-rows from 2^14 to 1e7 with a fresh
+LCG index per op, because most gated witness kernels cycle a precomputed target set (1024 random targets, or for
+SplayTree a permutation of its n <= 2^17 resident keys) that stays cache-warm. The `BPlusTree.get` kernel reads 200,000
+of 262,144 drawn keys per batch, so no order repeats inside a batch. Its tier is REPORTED (a
 measurement on a host, never a law); its numbers are in the timing class of "Three claim classes"
 above. It gates nothing and is not in `verify`.
 
@@ -128,7 +130,7 @@ everywhere: fewer than 8 samples -> `n/a` (the string), never NaN / Infinity / 0
 
 Every per-member dispatch site (op kernel, byte-footprint, theoretical-min,
 trace-hash, insertion-order builder, ...) is an EXPLICIT branch per member ending in
-a loud `throw` for an unknown member. A new (5th) member can never silently inherit
+a loud `throw` for an unknown member. A new member can never silently inherit
 another's construction.
 
 ## How a sibling package adopts the template

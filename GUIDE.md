@@ -1,11 +1,11 @@
 # lite-logn -- which structure to pick (GUIDE)
 
 A repo-only decision guide for the O(log n) family: which member, reach-for /
-avoid, and how to measure the logarithm yourself. At v1.5.0 twenty members have
+avoid, and how to measure the logarithm yourself. At v1.7.0 twenty-one members have
 shipped -- BinaryHeap, Fenwick, SegmentTree, SkipList, Treap, Scapegoat,
 MinMaxHeap, SplayTree, BinomialHeap, PairingHeap, FibonacciHeap, Fenwick2D,
 SegmentTree2D, SortedArray, PersistentSegTree, MergeSortTree, WaveletTree,
-CartesianTree, LinkCutTree and EulerTourTree -- so this guide carries their per-member sections. It is NOT an API
+CartesianTree, LinkCutTree, EulerTourTree and BPlusTree -- so this guide carries their per-member sections. It is NOT an API
 encyclopedia (that is the README + `LogN.d.ts`); it answers "which member, and is
 my logarithm real?"
 
@@ -34,7 +34,7 @@ gate shape.
 ## Which member? (decision flowchart)
 
 ASCII, routes on the discriminating questions. `(wc)` = worst-case O(log n),
-`(am)` = amortized, `(exp)` = expected. At v1.5.0 all twenty members have
+`(am)` = amortized, `(exp)` = expected. At v1.7.0 all twenty-one members have
 shipped; each branch's `[vX.Y.Z]` tag records the release it landed in.
 
 ```
@@ -85,7 +85,11 @@ START -- what do you need?
 |
 +-- An ORDERED map where READS dominate and writes are rare,
 |   and you want O(1) select / min / max / order-statistic
-|   index + the fastest ordered iteration (a sorted array)?  -> SortedArray (wc)   [v0.14.0]
+|   index + a contiguous ordered iteration (a sorted array)?  -> SortedArray (wc)   [v0.14.0]
+|
++-- An ORDERED map with a KNOWN CAPACITY and mixed or random
+|   writes and lookups, get / set / delete all bounded
+|   WORST-case (no split / merge of trees needed)?           -> BPlusTree (wc)     [v1.7.0]
 |
 +-- An associative range fold (min / max / sum / gcd) where
 |   EVERY PAST VERSION must stay queryable + branchable
@@ -154,6 +158,9 @@ bound is the point (a teaching reference, or an analysis that needs the O(1)-amo
 decrease-key on paper); pick **PairingHeap** for the same surface at the best
 real-world speed. It is shipped for completeness, not because it wins.
 
+When several entries in a heap have the same key, which of them comes out first is not promised and may change
+between versions. This holds for all five heaps and for `QuadHeap`.
+
 Ordered-map tiebreak: **SkipList** for a plain ordered map (get / set / successor
 / range) with the flattest surface; **Treap** when you ALSO need `rank(x)` (how
 many keys are `< x`), `select(k)` (the k-th smallest), or O(log n) `split` /
@@ -176,15 +183,25 @@ SplayTree, when a single slow lookup is unacceptable; reach for SplayTree when t
 workload is hot-key-skewed and you want the self-optimizing shape.
 **SortedArray** is the fifth ordered map and the read-optimized one: it stores keys +
 values in two parallel SORTED arrays (contiguous, not pointer-chased), so it is the
-pick when READS DOMINATE and writes are rare -- it has the fastest `get` (a packed
-lower-bound binary search), O(1) `select` / `keyAt` / `valueAt` / `min` / `max` (a raw
-array index), and the fastest ordered `forEach` (a straight cache scan) of any member
-here, plus `rank` / `successor` / `predecessor` in O(log n). Its price is the write:
+pick when READS DOMINATE and writes are rare -- it has the fastest `get` of
+the first five ordered maps (a packed lower-bound binary search), O(1) `select` / `keyAt` /
+`valueAt` / `min` / `max` (a raw array index), and a contiguous ordered `forEach` (a straight
+cache scan), plus `rank` / `successor` / `predecessor` in O(log n). Its price is the write:
 `set` / `delete` are **O(n)** (an in-place `copyWithin` tail shift), so a write-heavy
 workload should reach for SkipList / Treap / Scapegoat (O(log n) writes) instead.
 SortedArray vs the BST ordered maps is the reads-vs-writes pair: reach for SortedArray
 when the map is built rarely and queried often (and you want O(1) order statistics +
-the leanest iteration); reach for a BST when inserts and deletes are frequent.
+a contiguous iteration); reach for a BST when inserts and deletes are frequent.
+
+**BPlusTree** is the sixth ordered map. Its `get` / `has` / `set` / `delete` / `rank` /
+`select` / `successor` / `predecessor` are all worst-case O(log n), and it is the only
+ordered map here whose `get`, `set` and `delete` all are. Pick it when you know the
+capacity up front and writes and lookups are mixed or come in random order. Pick
+**SplayTree** when keys arrive in rising order or a few keys are hot (after a rising fill
+read the walk cost in its section); **Treap** when you need `split` / `merge`;
+**SkipList**, **Scapegoat** and **SortedArray** where their sections below say. Filling in
+rising key order is the load where SplayTree beats BPlusTree; the measured figures,
+marked REPORTED, are in the README section [BPlusTree](./README.md#bplustree).
 
 ---
 
@@ -205,17 +222,18 @@ the leanest iteration); reach for a BST when inserts and deletes are frequent.
 | Same addressable + mergeable surface, textbook-optimal bounds ON PAPER (teaching / analysis; slower wall-clock) | FibonacciHeap | O(1)-amortized push/meld/decreaseKey, O(log n)-amortized popMin/remove | 0.11.0 |
 | 2D grid RECTANGLE SUMS under point updates (2D prefix sums; SUM only) | Fenwick2D | O(log^2 n) update / prefix / rectSum | 0.12.0 |
 | 2D grid RECTANGLE MIN / MAX / GCD / SUM under point updates (a general 2D fold; ~4x the space of a 2D BIT) | SegmentTree2D | O(log^2 n) update / query | 0.13.0 |
-| Read-optimized ordered map (reads dominate, writes rare); O(1) select / min / max + fastest iteration | SortedArray | O(log n) get / rank / successor; O(1) select / keyAt / valueAt / min / max; O(n) set / delete | 0.14.0 |
+| Read-optimized ordered map (reads dominate, writes rare); O(1) select / min / max + contiguous iteration | SortedArray | O(log n) get / rank / successor; O(1) select / keyAt / valueAt / min / max; O(n) set / delete | 0.14.0 |
 | Associative range fold where EVERY PAST VERSION stays queryable + branchable (time-travel / undo / audit) | PersistentSegTree | O(log n) query / at / update (update -> a new version, sharing off-path subtrees) | 0.15.0 |
 | OFFLINE range-RANK over a FIXED sequence: how many values <= x (or in a value-window) fall in an INDEX range; build once, immutable | MergeSortTree | O(log^2 n) countLE / rangeCount; O(n log n) build + space (disclosed) | 0.16.0 |
 | OFFLINE range ORDER STATISTIC over a FIXED sequence: k-th smallest value in an INDEX range (quantile / median), plus access / rank / select + O(log n) rangeCount; build once, immutable | WaveletTree | O(log n) access / rank / select / quantile / rangeCount; O(n log sigma) build + space (disclosed) | 1.1.0 |
 | OFFLINE range MINIMUM / MAXIMUM over a FIXED sequence: the INDEX (or value) of the extreme in an INDEX range (RMQ), AND you want a walkable parent/child/depth tree (RMQ = LCA); build once, immutable | CartesianTree | O(log n) rangeMinIndex / rangeMin via an LCA climb; O(1) at / parent / left / right / depth / root; O(n) build + O(n log n) lift + space (disclosed) | 1.2.0 |
 | DYNAMIC forests: PATH aggregates (min / max / sum / gcd) under link / cut / evert, dynamic connectivity, dynamic MST / LCA under edits -- the tree SHAPE changes | LinkCutTree | amortized O(log n) link / cut / evert / findRoot / connected / pathAggregate / setValue; O(1) at; fixed vertex set, EDGES flip only (0 B/op) | 1.3.0 |
 | DYNAMIC forests: SUBTREE / whole-COMPONENT aggregates (min / max / sum / gcd) + read-only connectivity under link / cut over an UNROOTED forest -- the LinkCutTree sibling (subtree, not path) | EulerTourTree | expected O(log n) link / cut / connected / componentAggregate / componentSize / subtreeAggregate / subtreeSize / hasEdge / setValue; O(1) at; fixed vertex set, NON-mutating reads, EDGES flip only (0 B/op) | 1.5.0 |
+| Ordered map with WORST-case reads AND writes, rank / select, capacity known up front | BPlusTree | worst-case O(log n) get / has / set / delete / rank / select / successor / predecessor; O(log n + k) rangeIter; O(1) clear | 1.7.0 |
 
 Per-member "reach for it / avoid it / measure it yourself" sections land with
 each member release (BinaryHeap's section is pending; Fenwick's, SegmentTree's,
-SkipList's, Treap's, Scapegoat's, MinMaxHeap's, SplayTree's, BinomialHeap's, PairingHeap's, FibonacciHeap's, Fenwick2D's, SegmentTree2D's, SortedArray's, PersistentSegTree's, MergeSortTree's, WaveletTree's, CartesianTree's, LinkCutTree's and EulerTourTree's are below).
+SkipList's, Treap's, Scapegoat's, MinMaxHeap's, SplayTree's, BinomialHeap's, PairingHeap's, FibonacciHeap's, Fenwick2D's, SegmentTree2D's, SortedArray's, PersistentSegTree's, MergeSortTree's, WaveletTree's, CartesianTree's, LinkCutTree's, EulerTourTree's and BPlusTree's are below).
 
 ---
 
@@ -232,7 +250,8 @@ machine-specific, reproducible from seed `0x9e3779b1`.
 deliberately stay cache-resident. `npm run bench:disclose` is the
 ungated companion: a fresh random index on every op, 2^14 up to 1e7, for the
 SkipList, Treap, Scapegoat, SplayTree, SortedArray, CartesianTree and WaveletTree
-rows (REPORTED, one host, not in `verify`). The table, the rows left out and why,
+rows (REPORTED, one host, not in `verify`). The `BPlusTree.get` witness lane is
+different: it draws each key at random from all n. The table, the rows left out and why,
 and the provenance are in the README section
 [Beyond the gated window](./README.md#beyond-the-gated-window-disclosed-not-gated).
 
@@ -246,6 +265,7 @@ The default log2(n)-axis ops, cheapest per level first:
 | `Fenwick.update` / `.prefix` | 2.8 / 0.9 | 0.97 - 0.98 | 8 (exact) | the cheapest per-level cost + the tightest memory; sum-only prefix/range |
 | `CartesianTree.rangeMinIndex` | 2.9 | 0.99 | 8 (source) + n log n lift | offline range MIN / MAX (RMQ) over a fixed sequence + a walkable tree (RMQ = LCA); build-once immutable |
 | `SegmentTree.update` | 3.1 | 0.99 | 16 (exact) | any associative fold (min/max/sum/gcd), point update |
+| `BPlusTree.get` | 3.48 | 0.968 | 37.7 | a known capacity and worst-case reads and writes; do not compare this slope with the other ordered maps' rows (note below) |
 | `Scapegoat.get` | 3.8 | 0.99 | 40 | worst-case (not expected) O(log n) reads + rank / select; rebuilds amortize inserts |
 | `Treap.get` | 4.0 | 0.99 | 36 | an ordered map WITH rank / select / split / merge -- lower per-level cost + leaner store than SkipList |
 | `SegmentTree.query` | 7.0 | 0.998 | 16 (exact) | as above -- a range fold is ~2 nodes/level, so its slope is higher than update's |
@@ -262,6 +282,12 @@ The default log2(n)-axis ops, cheapest per level first:
 | `PersistentSegTree.query` | 38.9 | 0.97 | 32 | immutable version history -- query any past version in O(log n) |
 | `BinomialHeap.popMin` | 44.8 | 0.98 | 25 | a lean mergeable PQ (O(log n) meld), no decrease-key |
 | `FibonacciHeap.popMin` | 45.3 | 0.98 | 42 | the textbook-optimal amortized bounds; slower wall-clock than PairingHeap |
+
+The `BPlusTree.get` row is from a later run (2026-12-31, Apple M4 Pro, Node v26.8.2,
+load1 2.05 at the start, baseline 1.34). Its slope is not comparable with the rows of the
+other ordered maps: its lane uses sizes 2^4 to 2^16 and draws each key at random from all
+n; theirs use other sizes and a fixed set of targets, and box their running sum at the
+larger sizes. Its memory figure is at capacity 65,536. No `bench` run of BPlusTree exists.
 
 On the **O(log^2 n) squared-log axis** the slope is ns per `(log2 n)^2` unit (not
 per level), so these do not sort into the ladder above: `Fenwick2D.update` 3.5 /
@@ -396,8 +422,8 @@ instance-local seed, so a fixed seed replays an identical structure.
   worst-case O(log n), no pointer columns.
 - You need a WORST-CASE bound. A skip list is EXPECTED O(log n): an unlucky seed can
   build a tall thin tower and spike a single op (the witness prints that MAX single
-  insert). If a hard worst-case matters, reach for a balanced BST member (a later
-  tier) instead.
+  insert). If a hard worst-case matters, use **BPlusTree** (v1.7.0, worst-case
+  O(log n) `get` / `set` / `delete`) instead.
 - Your keys are bounded small integers and you want O(1). That is `@zakkster/lite-o1`
   territory (SparseSet / a bucketed structure), not an O(log n) ordered map. For integer ids in a known range
   that you read by order, see "Recipe: integer ids in a known range" below.
@@ -447,8 +473,8 @@ Keys are arbitrary finite numbers. Deterministic from an instance-local seed.
   can build a tall thin tree and spike a single op (the rotation chain -- the witness
   prints that MAX single insert). set / delete / split / merge recurse to the tree
   height (O(n) worst-case), though the instance-local priority PRNG makes that
-  unreachable via caller-chosen keys. If a hard worst-case matters, a deterministic
-  balanced BST (a later tier) is the fit.
+  unreachable via caller-chosen keys. If a hard worst-case matters on reads and
+  writes and you do not need `split` / `merge`, **BPlusTree** (v1.7.0) is the fit.
 - You want `split` / `merge` to return INDEPENDENT copies. They rewire in place and
   SHARE the source arena (consuming their inputs) -- that is what keeps them O(log n).
 
@@ -490,8 +516,8 @@ height, fewer rebuilds.
   AMORTIZED: most are a plain descent, but an occasional one triggers a subtree (or, on
   delete, whole-tree) rebuild -- a real spike, disclosed by the amortized-trace witness.
   If you need smooth per-write latency AND can tolerate an expected (not worst-case)
-  read, **Treap** (v0.5.0) is the fit; if you need worst-case writes too, that is a
-  different structure than any lite-logn member ships.
+  read, **Treap** (v0.5.0) is the fit; if you need worst-case writes too, use
+  **BPlusTree** (v1.7.0; its capacity is fixed, and it has no `split` / `merge`).
 - You need a plain ordered map and never call rank / select. **SkipList** (v0.4.0) is
   the leaner store.
 - You only need MIN / MAX with insert (**BinaryHeap**), or your keys are dense integer
@@ -564,7 +590,8 @@ metadata at all.
 
 - A single slow lookup is unacceptable. SplayTree is AMORTIZED, not worst-case: a cold,
   deep access can splay an O(n) chain (the witness DISCLOSES the max single get). For a
-  hard per-lookup bound use **Scapegoat** (worst-case O(log n) get, no RNG).
+  hard per-lookup bound use **Scapegoat** (worst-case O(log n) get, no RNG) or
+  **BPlusTree** (worst-case O(log n) reads and writes).
 - Your access is UNIFORM / random with no locality. There is no hot set to cache, so you
   pay the splay's restructuring cost (rotations every read) for no benefit -- a plain
   ordered map (**SkipList**) or a read-cheap balanced BST (**Scapegoat**) is leaner.
@@ -573,12 +600,16 @@ metadata at all.
 - You iterate while reading. A `get` / `has` SPLAYS (restructures + bumps the version),
   so a read taken inside a `rangeIter` fails closed. Reads are not iteration-safe here;
   finish the walk first (or use a read-only member).
-- You do a FULL `forEach` / `[Symbol.iterator]` / `rangeIter` walk over a tree built by pure
-  SORTED insertion with no intervening access. The non-splaying walks RE-DESCEND by key each
-  step (`O(n * depth)`), and a sorted-cold splay tree is a depth-n chain, so the walk degrades
-  to `O(n^2)`. A splay tree self-balances only through access -- splay a key (or insert in mixed
-  order) before a big walk, or reach for **SkipList** / **Treap** / **Scapegoat** if you build
-  sorted and iterate before ever reading.
+- You do a FULL `forEach` / `[Symbol.iterator]` / `rangeIter` walk and the keys were last
+  touched in key order. The walks do not splay and RE-DESCEND by key each step
+  (`O(n * depth)`). After filling in rising or falling key order the tree is a chain, and a
+  full walk visits about n/2 nodes per key (`O(n^2)` in all). Accesses in key order (`get`
+  rising or falling, `successor` rising) build the full chain again, also in a tree that
+  was filled at random. One access does not make the chain shallow. Accesses in mixed order
+  do: counted for n = 1,024 to 65,536, after n/10 random gets a walk visits about 13 to 22 nodes
+  per key. So the ORDER of the accesses matters, not whether there were any. If you walk
+  everything after rising writes or reads, use **SkipList** / **Treap** / **Scapegoat**, or
+  **BPlusTree** (its walk follows linked leaves).
 
 **Measure it yourself:** `npm run witness` fits `get` over a UNIFORM-RANDOM working set of
 size n (so the amortized line shows -- a skewed pattern would flatten it, which is the
@@ -820,7 +851,7 @@ their values in a parallel one, so: `get` / `has` / `rank` / `successor` / `pred
 via a single contiguous lower-bound binary search (the family's SHALLOWEST per-level slope -- a packed
 search touches fewer cache lines per level than a pointer-chasing BST descent); `select(k)` / `keyAt(k)`
 / `valueAt(k)` are O(1) (a raw array index -- order statistics for free, no augmentation); `min` / `max`
-are O(1) (index 0 / size-1); and `forEach` is the fastest ordered iteration here (a straight cache scan,
+are O(1) (index 0 / size-1); and `forEach` is a contiguous ordered iteration (a straight cache scan,
 no pointer-chasing). Keys are UNIQUE; `set` UPDATES the value in place when the key already exists
 (O(log n), no shift). Canonical uses: a lookup table loaded once at startup then read in a hot loop, a
 sorted index you occasionally patch, an order-statistic query surface (the k-th smallest, or "how many
@@ -847,7 +878,7 @@ keys below x") over a mostly-static set. Bulk-load two parallel array-likes with
 slope*log2(n)` (its `get` is O(log n), a deterministic worst-case binary search -- the Scapegoat.get
 analogue, no RNG); it must clear the shared R^2 floor (0.958) and sit inside its band (`[0.59, 1.38]`
 ns/level; median slope 0.984), over exact power-of-two sizes `[2^12, 2^18]`, while the O(n) linear-scan
-foil leaves the line (R^2 ~ 0.78). Because a contiguous binary search is the FASTEST get in the family
+foil leaves the line (R^2 ~ 0.78). Because a contiguous binary search costs so little per level
 (~1 ns/level, a ~6 ns fit span), this lane uses the widest + highest n-sweep and a 1e6-iteration
 measurement to keep per-point noise off the fit, plus the MEDIAN of 7 independent sweep-fits as
 measurement-quality insurance against the post-torture run's scheduler / thermal residue -- the frozen
@@ -1136,6 +1167,47 @@ prints the MAX single `link` + `cut` as a disclosure, never gated. `node --expos
 proves link / cut / setValue / connected / componentSize / subtreeSize / hasEdge at 0 B/op and the
 double-returning folds at <= 1 box/op when not inlined (the S7 boundary) -- the vertex set is fixed and
 every op flips EDGES + arc indices only, so even a link / cut storm allocates nothing.
+
+---
+
+## BPlusTree -- a B+ tree ordered map with worst-case reads and writes
+
+**Reach for it when** you have an ordered map whose largest size you know up front, writes
+and lookups are mixed or come in random order, and each operation needs a hard bound.
+`get` / `has` / `set` / `delete` / `rank` / `select` / `successor` / `predecessor` are
+worst-case O(log n), splits and merges of its rows included; `rangeIter(lo, hi)` is
+O(log n + k) and walks linked leaves; `clear` is O(1). It holds 16 entries per leaf and 16
+children per node in typed arrays, and takes all its memory in the constructor: 37.7 B per
+entry at capacity 65,536, at most 40 B per entry from capacity 253 up (by formula
+to 2,000,000). Smaller trees can need more. Capacity is 1 to 2^26 - 1.
+
+**Avoid it when:**
+
+- You do not know the largest size. The capacity is fixed, and a new key on a full tree
+  throws.
+- Filling in rising key order is the cost that matters. **SplayTree** wins that load; the
+  figures are in the README section [BPlusTree](./README.md#bplustree).
+- A few keys are hot. **SplayTree** keeps them near the root.
+- You need `split` / `merge` of whole maps. Use **Treap**.
+- The map is read far more than written and you want O(1) `select` / `min` / `max`. Use
+  **SortedArray**. BPlusTree has no `min` / `max` method: `select(0)` and
+  `select(size - 1)` are O(log n).
+- You need a walk that allocates nothing. `rangeIter` allocates per step, and `forEach`
+  may allocate if V8 does not inline its callback.
+- Your keys are dense integer indices (**Fenwick** / **SegmentTree**), or you only need
+  the smallest or largest (a heap).
+
+`set`, `delete`, `has` and `rank` read 0 B/op in an ordinary caller. A fractional
+answer of `get`, `select`, `successor` or `predecessor` may cost one 16-byte object, and a
+call V8 does not inline can also box each fractional argument. A `rangeIter` walk throws if
+the tree is written during it; `forEach` does not check, so do not add or remove keys inside
+it.
+
+**Measure it yourself:** `npm run witness` fits `get` against
+`nsPerOp = intercept + slope*log2(n)`; it must clear the shared R^2 floor (0.958) and sit
+inside its own band (`get [2.09, 4.87]` ns/level), over n = 2^4 to 2^16 with each key drawn
+at random from all n. The O(n) linear-scan foil must MISS the floor. See
+[`decisions/0024-bplustree.md`](./decisions/0024-bplustree.md).
 
 ---
 

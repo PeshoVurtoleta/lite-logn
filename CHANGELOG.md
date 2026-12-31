@@ -6,6 +6,52 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `BPlusTree`, the 21st member: a fixed-capacity, zero-dependency B+ tree, an ordered map of number keys to
+  number values, with 16 entries per leaf and 16 children per node in typed arrays. Design:
+  decisions/0024.
+- Methods: `get`, `has`, `set`, `delete`, `rank`, `select`, `successor`, `predecessor`, `rangeIter`,
+  `forEach`, `clear`, with `size` and `capacity`.
+- `get`, `has`, `set`, `delete`, `rank`, `select`, `successor` and `predecessor` are worst-case O(log n). It
+  is the only ordered map here whose `get`, `set` and `delete` are all worst-case O(log n). `clear` is O(1).
+- Capacity 1 to 2^26 - 1, fixed. All memory is taken in the constructor: 37.7 B per entry at capacity
+  65,536, and at most 40 B per entry from capacity 253 up (by formula to 2,000,000). Smaller trees can need more.
+- Allocation: `set`, `delete`, `has` and `rank` read 0 B/op (the gate: under 1 B per operation) in an ordinary
+  caller. A fractional answer of `get`, `select`, `successor` or `predecessor` may cost one 16-byte object.
+  A call that V8 does not inline can also box each fractional argument. `rangeIter` allocates per step, and
+  `forEach` may allocate if V8 does not inline its callback.
+- No speed figures here. See the `BPlusTree` section of the README.
+
+### Fixed
+
+- Repo only: the ordered-scan benchmark (D8) timed a `SkipList` in the `SortedArray` cell, because its
+  dispatch ended in a silent `else`. Results made before this fix show the `SkipList` time there. That
+  dispatch and the one of the insertion orders (D7) now throw for a member they do not know.
+
+### Testing
+
+- New tests for `BPlusTree`: answers against a reference, a walk over the whole structure, the contract,
+  bytes per entry (`test/BPlusTreeMemory.test.mjs`), rejected operations, iterator invalidation, and 90
+  planted faults that the checks must find.
+- Unused slots are overwritten with poison in a second run of the reference streams. New cases cover
+  extreme keys and the splits and shares above the lowest node level.
+- Allocation gates: new `BPlusTree` lanes in the kinds and noinline runs, torture lanes, and
+  `test:perf:full`, new and part of `verify`, which runs the class in an ordinary and in a crowded caller.
+- The witness has a 27th row, `BPlusTree.get`. The class joins the bench tables; no bench was run for it.
+- New repo-only tools `test/tools/TreeAB.mjs` and `test/tools/TreeABExtra.mjs` compare it with the four
+  shipped trees. `test/tools/BPlusTreeHunt.mjs` is a longer seeded search, run by hand and not part of
+  `npm test`.
+- `npm test` now runs 2120 tests, 1810 in 1.6.7.
+
+### Docs
+
+- README, GUIDE and `llms.txt`: 21 members.
+- README, GUIDE and `llms.txt`: corrected the `SplayTree` walk advice. The order of the accesses decides the
+  depth: accesses in key order build the chain again, and one access does not make it shallow.
+- README, GUIDE and `llms.txt`: which of several entries with an equal key comes out of a heap first is not
+  promised and may change between versions, for all five heaps and `QuadHeap`.
+
 ## [1.6.7] - 2026-12-30
 
 ### Fixed

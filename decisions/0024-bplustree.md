@@ -3,6 +3,7 @@
 - Status: ACCEPTED on landing by the maintainer; written before any code (LEDGER #58). The class was approved on
   2026-12-29 (LEDGER #84); the last open points were ruled on 2026-12-30: the edge rules of D-BP7 (Q-BP-22) and the
   caller in which the garbage limit is measured (Q-BP-23, under Gates).
+  BUILT 2026-12-30 (commit 5f118ac; see the amendment at the end). For 1.7.0.
 - Severity: S1 (a new member, the family's sixth ordered map, and the only one whose get, set AND delete are all
   worst-case O(log n). Picks 16 entries per leaf and 16 children per node, a count per child, sentinel separators, two
   free lists inside the tree's own columns, exact leaf pools, a fuse rule stricter than the textbook's, and small doors
@@ -288,7 +289,9 @@ these numbers may enter README, llms.txt or CHANGELOG.
   door's own boxes when nothing is inlined and in a crowded caller (one that has spent its inlining budget), where the
   reading itself is only reported. The driver of these lanes calls no function that returns a double. `npm run verify`
   runs them on the Node line it is started with; the other two lines are a release step. Every gate has planted faults
-  it must find.
+  it must find. The oracle also runs with every slot that must not be read overwritten by poison
+  (`test/tools/BPlusTreePoison.mjs`). `test/tools/BPlusTreeHunt.mjs` is a longer seeded search, run by hand and
+  not part of `npm test`.
 - STATISTICAL: a witness row `BPlusTree.get`, the class `a + b * log2(n)`, the shared R^2 floor 0.958 and its own slope
   band (decisions/0004: 15 fits, median x [0.6, 1.4]). The foil is an O(n) linear scan, as for `Treap` and `Scapegoat`.
   ROADMAP section 11 names `Treap` as the foil; a foil must MISS the floor and `Treap` does not, so `Treap` is printed
