@@ -6,7 +6,12 @@
  * never from the class. Deterministic: seeded mulberry32, no clock, no Math.random. A revert or a planted
  * fault shows as a throw from the check named for it (the same functions judge the mutant list).
  * Uses only set, delete, get, clear, size, capacity, rank, select and the columns / scalars of D-BP2.
+ *
+ * ORACLE runs its streams twice: as they are, then with every slot that must not be read overwritten between the
+ * operations (BPlusTreePoison.mjs). Both runs have to count the same events. A last part repeats each delete, so
+ * that the number left behind the end of a leaf is asked for.
  */
+import { live, poison, poisonScratch, POISONED } from './BPlusTreePoison.mjs';
 import { walk } from './BPlusTreeWalk.mjs';
 
 export const SEEDS = [0x1b9a11, 0x2c7d03, 0x3e5f29];
@@ -74,7 +79,7 @@ export function sameAs(t, snap, what) {
 }
 
 // the test's own ordered map: an array of [key, value] in rising key order, applied beside the tree
-function lower(e, key) {
+export function lower(e, key) {
     let lo = 0, hi = e.length;
     while (lo < hi) {
         const m = (lo + hi) >> 1;
@@ -191,10 +196,30 @@ function askReads(t, e, rng) {
         must(got === want, 'select(' + i + ') is ' + got + ', want ' + want);
     }
 }
+// Poison the scratch after every operation; the columns after every p.every-th and after every clear. The slots
+// written and the slots in use must fill each column, and the tree must walk as it did before.
+function spoil(ctx, op, w) {
+    const { t, e, poison: p } = ctx;
+    if (op !== 'clear' && ++p.since < p.every) {
+        poisonScratch(t);
+        return;
+    }
+    p.since = 0;
+    const wrote = poison(t), used = live(t, w);
+    for (const name of POISONED) {
+        must(wrote[name] + used[name] === t[name].length, 'poison: ' + name + ' wrote ' + wrote[name] + ' beside ' +
+            used[name] + ' in use of ' + t[name].length);
+        p.wrote[name] += wrote[name];
+    }
+    same(walk(t, e), w, 'poison: the walk after it');
+    p.times++;
+    if (op === 'clear') p.clears++;
+}
 // after one operation: walk, two gets, reads, counters
 function judge(ctx, op, key, before) {
     const { t, e, c } = ctx;
     const after = walk(t, e);
+    if (ctx.poison) spoil(ctx, op, after);
     observe(c, before.w, after, op, key, before.min, before.max);
     ends(c, after);
     if (e.length) {
@@ -297,31 +322,66 @@ export function runs2500() {
         },
     ];
 }
-export function oracle(mod, { reads = true } = {}) {
-    return named('ORACLE', () => {
-        const c = newCounts();
-        const make = (cap) => {
-            const t = new mod.BPlusTree(cap);
-            if (reads) must(typeof t.rank === 'function' && typeof t.select === 'function', 'rank / select missing');
-            return { t, e: [], c, value: 1000000, reads, rk: mulberry32(SEEDS[2]) };
-        };
-        for (const cap of ORACLE_CAPACITIES) {
-            for (let s = 0; s < SEEDS.length; s++) {
-                const ctx = make(cap);
-                const seed = SEEDS[s] + cap * 7919;
-                named('capacity ' + cap + ' seed ' + seed + ' op ' + c.ops, () => {
-                    stream(ctx, 2000, seed);
-                    drain(ctx, ['front', 'back', 'random'][s], mulberry32(seed + 1));
-                });
-            }
+// all streams of A-T1; with `spoiled` (an object that takes the poison counters) every tree is poisoned as it goes
+function streams(mod, reads, spoiled) {
+    const c = newCounts();
+    const make = (cap, every) => {
+        const t = new mod.BPlusTree(cap);
+        if (reads) must(typeof t.rank === 'function' && typeof t.select === 'function', 'rank / select missing');
+        const ctx = { t, e: [], c, value: 1000000, reads, rk: mulberry32(SEEDS[2]) };
+        if (spoiled) {
+            ctx.poison = Object.assign(spoiled, { every, since: 0 });
+            spoil(ctx, 'clear', walk(t, ctx.e));
         }
-        for (const run of runs2500()) {
-            const ctx = make(2500);
-            named('2500 keys ' + run.name, () => {
-                for (const k of run.fill) step(ctx, 'set', k);
-                for (const k of run.drain) step(ctx, 'delete', k);
+        return ctx;
+    };
+    for (const cap of ORACLE_CAPACITIES) {
+        for (let s = 0; s < SEEDS.length; s++) {
+            const ctx = make(cap, [1, 5, 17][s]);
+            const seed = SEEDS[s] + cap * 7919;
+            named('capacity ' + cap + ' seed ' + seed + ' op ' + c.ops, () => {
+                stream(ctx, 2000, seed);
+                drain(ctx, ['front', 'back', 'random'][s], mulberry32(seed + 1));
             });
         }
+    }
+    for (const run of runs2500()) {
+        const ctx = make(2500, 3);
+        named('2500 keys ' + run.name, () => {
+            for (const k of run.fill) step(ctx, 'set', k);
+            for (const k of run.drain) step(ctx, 'delete', k);
+        });
+    }
+    return c;
+}
+// Each key of 0..n-1 deleted, deleted again and put back. The last key of a leaf leaves its number in the slot just
+// behind the new end: the second delete must not find it there, and set must insert. No stream deletes or sets a key
+// again once it is gone, and poison hides this one: NaN equals nothing.
+function twice(mod) {
+    let refused = 0;
+    for (const n of [1, 16, 17, 64, 300]) {
+        const t = new mod.BPlusTree(n), e = [];
+        for (let k = 0; k < n; k++) doSet(t, e, k, -k);
+        for (let k = 0; k < n; k++) {
+            must(doDelete(t, e, k), 'delete(' + k + ') of 0..' + (n - 1));
+            must(!doDelete(t, e, k), 'the second delete(' + k + ')');
+            must(t.get(k) === undefined, 'get(' + k + ') after its delete is ' + t.get(k));
+            walk(t, e);
+            must(doSet(t, e, k, k) === 'insert', 'set(' + k + ') after its delete');
+            walk(t, e);
+            refused++;
+        }
+    }
+    return refused;
+}
+export function oracle(mod, { reads = true } = {}) {
+    return named('ORACLE', () => {
+        const c = streams(mod, reads, null);
+        const p = { times: 0, clears: 0, wrote: Object.fromEntries(POISONED.map((name) => [name, 0])) };
+        const again = named('poisoned', () => streams(mod, reads, p));
+        same(again, c, 'the poisoned streams count other events');
+        c.poison = { times: p.times, clears: p.clears, wrote: p.wrote };
+        c.twice = named('twice', () => twice(mod));
         return c;
     });
 }
@@ -409,12 +469,40 @@ export function shapes(mod) {
             same(w.children, [8, 9], 'A-T2 j=' + j + ' children per lower node');
             n++;
         }
+        // A-T2 one level up: the root over 16 lower nodes splits at each place j, 7 included. One new key in each of
+        // the 8 leaves of node j makes 16 children; 8 more in one of the halves split a leaf again, node j and the root
+        for (let j = 0; j <= 15; j++) {
+            s = put(tree(mod, 2400), ...range(0, 2175).map((i) => i * 64));
+            let w = walk(s.t, s.e);
+            same(w.levels, [[...full(15, 8), 16], [16]], 'A-T2 2176 keys children');
+            for (let i = 0; w.height === 2 && i < 16; i++) {
+                put(s, (128 * j + 7 + (i < 8 ? 16 * i : 0)) * 64 + 1 + i);
+                w = walk(s.t, s.e);
+            }
+            must(w.height === 3, 'A-T2 root place ' + j + ' height ' + w.height);
+            same(w.levels[1], [8, 9], 'A-T2 root place ' + j + ' children per upper node');
+            n++;
+        }
         // A-T2: node repair takes the fuller neighbour
         s = put(tree(mod, 1000), ...range(0, 432));
         same(walk(s.t, s.e).children, [8, 8, 12], 'A-T2 0..432 children');
         cut(s, ...range(144, 176));
         same(walk(s.t, s.e).children, [8, 9, 10], 'A-T2 delete 144..176 children');
         n += 2;
+        // D-BP5 one level up, counts by its text. 3,201 rising keys fill 201 leaves: 25 lower nodes under 3 upper ones
+        // of 8, 8 and 9 (full nodes split into 8 and 9). The cuts at b bring the first two leaves of the lower node
+        // that starts at key b to 7 and 8: they fuse, that node is left with 7 children beside one of 8, they fuse too,
+        // and the upper node loses a child. The middle one then has 7. Its right neighbour with 9 is fuller than 8, and
+        // 7 + 9 = 16 is shared; between 8 and 8, a tie, the left one is taken, and 8 + 7 = 15 is fused
+        const upper = (...from) => {
+            const r = put(tree(mod, 3300), ...range(0, 3200));
+            same(walk(r.t, r.e).levels[1], [8, 8, 9], 'D-BP5 0..3200 children per upper node');
+            for (const b of from) cut(r, ...range(b + 16, b + 23), ...range(b + 8, b + 15), b + 7);
+            n++;
+            return walk(r.t, r.e).levels[1];
+        };
+        same(upper(1024), [8, 8, 8], 'D-BP5 upper node, the right neighbour is fuller');
+        same(upper(2048, 1024), [15, 8], 'D-BP5 upper node tie');
         // D-BP5, a leaf share of an odd total: 8 - 1 and its left neighbour (16 beside 16, a tie) hold 23, and the
         // right one gets the extra entry
         s = put(tree(mod, 64), ...range(0, 63));

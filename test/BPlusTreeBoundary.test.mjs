@@ -2,9 +2,9 @@
  * @zakkster/lite-logn -- BPlusTree reads, iterator, Infinity guard, contract and retention, node:test.
  *
  * GATES (ADR decisions/0024; A-R1..A-R7, A-R9, A-T5, A-T6, A-T8, A-E2, A-E8): the four checks of
- * test/tools/BPlusTreeSurface.mjs on the package's class, their coverage floors, the retention of range
- * generators (child process, lite-leak), and "must fail" controls: a subclass with one planted fault has to be
- * reported by the same check for the stated reason. Tier: DETERMINISTIC.
+ * test/tools/BPlusTreeSurface.mjs on the package's class (READS also on extreme keys), their coverage floors, the
+ * retention of range generators (child process, lite-leak), and "must fail" controls: a subclass with one planted
+ * fault has to be reported by the same check for the stated reason. Tier: DETERMINISTIC.
  *
  * REVERT: without a BPlusTree export all but the two `child:` tests fail; a read, walk or text fault makes the
  * matching check throw 'CheckFault' with the query. Controls that need a change inside the class (predecessor
@@ -51,6 +51,10 @@ test('READS: fixtures, 3087 windows, forEach, a height 4 tree and the differenti
     assert.equal(c.pairs, 3087);
     assert.equal(c.tall.height, 4);
     assert.equal(c.tall.questions, 2367); // 182 positions x (1 select + 2 points x 6 reads) + select(size)
+    // +-MAX_VALUE, subnormals, keys one bit apart, both zeros: 4 heights x 2 zeros x (new, cleared) + 16 x 2 fills
+    assert.deepEqual(c.extreme.heights, [0, 0, 1, 1, 2, 2, 3, 3]);
+    assert.equal(c.extreme.trees, 48);
+    assert.ok(c.extreme.questions >= 100000, 'questions on extreme keys ' + c.extreme.questions);
     assert.ok(c.questions >= 30000, 'questions ' + c.questions);
     for (const [name, n] of Object.entries(c.per)) assert.ok(n >= 1000, name + ' asked ' + n);
     assert.ok(c.heightAt5000 >= 3, 'height ' + c.heightAt5000);

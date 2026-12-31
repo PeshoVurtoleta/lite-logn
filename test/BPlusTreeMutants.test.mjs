@@ -1,7 +1,7 @@
 /**
  * @zakkster/lite-logn -- BPlusTree mutant suite (ADR 0024), node:test.
  *
- * GATES that every BPlusTree check can fail: each of the 83 planted faults of tools/BPlusTreeMutants.mjs is
+ * GATES that every BPlusTree check can fail: each of the 90 planted faults of tools/BPlusTreeMutants.mjs is
  * written to a temp copy of LogN.js and judged by its NAMED check in a child process (20 s limit). Found = the
  * check reports a FAULT (exit 1). Exit 2 (usage, import, harness), a crash and a time-out of the child are never
  * "found". The unchanged copy has to pass all nine checks, by the same path. LogN.js has no imports; one that does not
@@ -50,14 +50,14 @@ function run(lib, check) {
 }
 const found = (r, check) => r.code === 1 && r.text.startsWith('FAULT ' + check + ': ');
 
-test('the list: 83 names, 81 texts, each fault matches exactly once and changes the class', () => {
+test('the list: 90 names, 88 texts, each fault matches exactly once and changes the class', () => {
     const per = {};
     for (const m of MUTANTS) per[m.check] = (per[m.check] || 0) + 1;
     assert.deepEqual(per,
-        { ORACLE: 35, SHAPES: 8, WORST: 1, POOLS: 2, READS: 13, ITER: 6, INF: 2, CLEAR: 5, CONTRACT: 11 });
-    assert.equal(new Set(MUTANTS.map((m) => m.name)).size, 83);
+        { ORACLE: 37, SHAPES: 11, WORST: 1, POOLS: 2, READS: 15, ITER: 6, INF: 2, CLEAR: 5, CONTRACT: 11 });
+    assert.equal(new Set(MUTANTS.map((m) => m.name)).size, 90);
     // reads-first-ptr and reads-first-link repeat two ORACLE faults for READS
-    assert.equal(new Set(MUTANTS.map((m) => buildMutant(SOURCE, m.name))).size, 81);
+    assert.equal(new Set(MUTANTS.map((m) => buildMutant(SOURCE, m.name))).size, 88);
     for (const m of MUTANTS) assert.notEqual(buildMutant(SOURCE, m.name), SOURCE, m.name);
 });
 

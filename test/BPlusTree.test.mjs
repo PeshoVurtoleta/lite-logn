@@ -2,10 +2,11 @@
  * @zakkster/lite-logn -- BPlusTree structure suite (ADR 0024; assertions A-E1 to A-E8, A-E10, A-T1 to A-T4,
  * A-T7), node:test.
  *
- * GATES: every operation leaves a valid B+ tree whose contents equal the test's own sorted array (ORACLE),
- * the exact leaf shapes of the split / share / fuse / edge rules (SHAPES), at most 2L+2 rows per insert and
- * 2L per delete (WORST), pools that never run out (POOLS), an O(1) clear and no leaked rows or trees
- * (CLEAR), and the capacity and key / value doors. Each control plants one fault and asserts the message.
+ * GATES: every operation leaves a valid B+ tree whose contents equal the test's own sorted array (ORACLE), also
+ * with every unused slot overwritten between the operations and with each delete repeated; the exact leaf shapes of
+ * the split / share / fuse / edge rules (SHAPES), at most 2L+2 rows per insert and 2L per delete (WORST), pools
+ * that never run out (POOLS), an O(1) clear and no leaked rows or trees (CLEAR), and the capacity and key / value
+ * doors. Each control plants one fault and asserts the message.
  *
  * Tier: DETERMINISTIC (seeded, no clock). Expected values come from the ADR and the assertion texts.
  * A revert fails here: without the class every test fails; a broken rule throws from its named check.
@@ -20,8 +21,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BAD, live, poison, POISONED } from './tools/BPlusTreePoison.mjs';
+import { hunt } from './tools/BPlusTreeHunt.mjs';
 import { walk } from './tools/BPlusTreeWalk.mjs';
-import { clear, drainCycles, oracle, peakLeaves, pools, shapes, worst } from './tools/BPlusTreeStructure.mjs';
+import {
+    clear, COLUMNS, drainCycles, oracle, peakLeaves, pools, shapes, snapshot, worst,
+} from './tools/BPlusTreeStructure.mjs';
 
 const override = process.env.LOGN_REJECT_LIB;
 let libPath = fileURLToPath(new URL('../LogN.js', import.meta.url));
@@ -63,6 +68,55 @@ test('A-T1 A-E8 ORACLE: walk, contents, rank / select and _version after every o
     assert.ok(3 * c.newBeyond >= c.inserts, 'new keys beyond an end ' + c.newBeyond + ' of ' + c.inserts);
     assert.ok(3 * c.frontDeletes >= c.deletes, 'front deletes ' + c.frontDeletes + ' of ' + c.deletes);
     for (const name of ['absent', 'full', 'rejected', 'clears']) assert.ok(c[name] >= 10, name + ': ' + c[name]);
+    // the poisoned streams counted the same events (checked by oracle itself), so these floors hold for them too
+    assert.ok(c.poison.times >= 30000, 'poisoned ' + c.poison.times + ' times');
+    assert.equal(c.poison.clears, c.clears + 39, 'after every clear, and once on each of 39 new trees');
+    for (const name of POISONED) assert.ok(c.poison.wrote[name] > 10000, name + ' slots ' + c.poison.wrote[name]);
+    assert.equal(c.twice, 398); // 1 + 16 + 17 + 64 + 300 keys
+});
+
+// Above the lowest node level ORACLE repairs only 5 nodes and never moves children to the right. Three seeds of the
+// hunt with 2,500 keys do both: 9 (full and empty in turn) and 45 (no delete until full) are poisoned, 56 is not and
+// takes nine of ten deletes from the front.
+test('HUNT: three fixed seeds, walked after every operation, repair nodes two levels up', () => {
+    const sum = { highSplit: 0, highShare: 0, highFuse: 0 };
+    for (const seed of [9, 45, 56]) {
+        const c = hunt(mod, seed, 20000, { walkEvery: 1 });
+        assert.deepEqual([c.size, c.height], [2500, 3], 'seed ' + seed);
+        assert.ok(c.walks >= 20000, 'walks ' + c.walks);
+        for (const name of Object.keys(sum)) sum[name] += c[name];
+    }
+    assert.ok(sum.highShare >= 20 && sum.highSplit >= 5 && sum.highFuse >= 5, JSON.stringify(sum));
+});
+
+// damaged() is below: two levels, leaves on the free list. A node is freed too, and both pools keep unused rows.
+test('A-T1 poison writes every slot outside the live tree and none inside it', () => {
+    const { t, e } = damaged();
+    for (let k = 288; k <= 420; k++) t.delete(k);
+    const rest = e.filter(([k]) => k < 288 || k > 420);
+    const w = walk(t, rest);
+    assert.ok(t._leafFree !== -1 && t._nodeFree !== -1, 'free rows');
+    assert.ok(t._leafBump < t._leafCap && t._nodeBump < t._nodeCap, 'rows behind the bump marks');
+    const before = snapshot(t), used = live(t, w), wrote = poison(t);
+    assert.deepEqual(walk(t, rest), w);
+    COLUMNS.forEach((name, c) => {
+        let kept = 0;
+        t[name].forEach((x, i) => {
+            if (Object.is(x, BAD[name])) return;
+            assert.ok(Object.is(x, before.cols[c][i]), name + '[' + i + '] is neither poison nor the old number');
+            kept++;
+        });
+        assert.equal(kept, used[name], name + ' slots left alone');
+        assert.equal(wrote[name], t[name].length - kept, name + ' slots written');
+        assert.ok(wrote[name] > 0, name);
+    });
+    for (const name of ['_pNode', '_pIdx', '_sF64']) {
+        assert.ok(t[name].every((x) => Object.is(x, BAD[name])) && wrote[name] === t[name].length, name);
+    }
+    assert.equal(POISONED.length, COLUMNS.length + 3);
+    // control: one slot in use overwritten too is seen by the walk
+    t._lKey[t._firstLeaf * 16] = BAD._lKey;
+    assert.throws(() => walk(t, rest), /^Error: walk: separator:/);
 });
 
 // 0..432 rising then 144..176 deleted: two levels, three lower nodes, leaves on the free list
@@ -100,7 +154,7 @@ test('A-T1 control: each of 12 single-slot damages is reported by walk', () => {
 
 // --- SHAPES ------------------------------------------------------------------------------------------
 test('A-E3 A-E4 A-E5 A-E7 A-T2 SHAPES: leaf lengths in key order', () => {
-    assert.equal(shapes(mod).shapes, 40);
+    assert.equal(shapes(mod).shapes, 58);
 });
 
 // --- doors -------------------------------------------------------------------------------------------

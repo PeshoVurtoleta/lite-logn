@@ -4,8 +4,10 @@
 // come from a sorted array + Map kept here or from constants of the spec; only CONTRACT compares with
 // Scapegoat. Deterministic: seeded mulberry32, no clock, no Math.random. A revert shows as a thrown fault.
 // The counters that need leaf shapes are read from the columns of D-BP2 and are null without them.
+// READS poisons its extreme trees and needs those columns.
 
 import vm from 'node:vm';
+import { poison } from './BPlusTreePoison.mjs';
 
 class CheckFault extends Error {}
 CheckFault.prototype.name = 'CheckFault';
@@ -355,14 +357,159 @@ function readsDifferential(B) {
     return out;
 }
 
-/** A-R1, A-R2, A-R3, A-R6, A-T5. */
+// --- extreme keys: the ends of the doubles, subnormals, keys one bit apart, both zeros --------------------
+const MAX = Number.MAX_VALUE, MIN = Number.MIN_VALUE, EPS = Number.EPSILON;
+const F64 = new Float64Array(1), I64 = new BigInt64Array(F64.buffer);
+/** The double n places above 0 (below for n < 0): the ones at n and n + 1 have no double between them. */
+export function nth(n) {
+    I64[0] = n < 0n ? -n : n;
+    return n < 0n ? -F64[0] : F64[0];
+}
+export function placeOf(x) {
+    F64[0] = Math.abs(x);
+    return x < 0 ? -I64[0] : I64[0];
+}
+const above = (x) => nth(placeOf(x) + 1n), below = (x) => nth(placeOf(x) - 1n);
+const POINTS = [-MAX, MAX, -MIN, -0, 0, MIN, 1, 1 + EPS, 1 - EPS / 2, -1];
+const VALUES = [MAX, -MAX, MIN, -MIN, 2 ** -1022, -(2 ** -1022 - MIN), -0, 0, 1 + EPS, 1 - EPS / 2, 2 ** 53 - 1,
+    -(2 ** 31)];
+
+// n keys: runs of neighbours at -MAX, around -1, 0 (as `zero`) and 1, and up to MAX
+function extremeKeys(n, zero) {
+    const m = Math.floor(n / 5), half = BigInt(m >> 1), top = placeOf(MAX), one = placeOf(1), out = [];
+    for (const [from, count] of [[-top, m], [-one - half, m], [-half, m], [one - half, m],
+        [top - BigInt(n - 4 * m) + 1n, n - 4 * m]]) {
+        for (let i = 0; i < count; i++) out.push(nth(from + BigInt(i)));
+    }
+    return out.map((k) => (k === 0 ? zero : k));
+}
+
+function readsExtreme(B) {
+    const C = 'READS', out = { trees: 0, questions: 0, separators: 0, heights: [] };
+    const seps = new Set();                       // every number that was a separator; -0 and 0 are told apart
+    const put = (t, ref, k) => {
+        const v = VALUES[(ref.k.length * 7 + 3) % VALUES.length];
+        t.set(k, v);
+        ref.set(k, v);
+    };
+    const drop = (t, ref, k) => {
+        eq(C, t.delete(k), ref.delete(k), 'extreme delete(' + show(k) + ')');
+        eq(C, t.delete(k), false, 'extreme second delete(' + show(k) + ')');
+    };
+    const ask = (t, ref, stride, what) => {
+        const n = ref.k.length;
+        const q = (m, arg, want) => {
+            eq(C, t[m](arg), want, what + ' ' + m + '(' + show(arg) + ')');
+            out.questions++;
+        };
+        const points = POINTS.slice();
+        for (let i = 0; i < n; i += stride) {
+            const k = ref.k[i];
+            points.push(k);
+            if (k !== -MAX) points.push(below(k));
+            if (k !== MAX) points.push(above(k));
+        }
+        for (const x of points) {
+            const at = ref.lower(x), up = ref.upper(x);
+            q('get', x, ref.m.get(x)); q('has', x, ref.m.has(x)); q('rank', x, at);
+            q('successor', x, ref.k[up]); q('predecessor', x, ref.k[at - 1]);
+            if (up < n) q('select', up, ref.k[up]);
+            const hi = ref.k[Math.min(n - 1, at + 20)];
+            if (hi >= x) {
+                eq(C, drain(C, t.rangeIter(x, hi), 40), ref.k.slice(at, ref.upper(hi)), what + ' rangeIter(' + show(x) +
+                    ', ' + show(hi) + ')');
+            }
+            if (up <= 20) {
+                eq(C, drain(C, t.rangeIter(-Infinity, x), 40), ref.k.slice(0, up), what + ' up to ' + show(x));
+            }
+            if (n - at <= 20) eq(C, drain(C, t.rangeIter(x, Infinity), 40), ref.k.slice(at), what + ' from ' + show(x));
+        }
+        eq(C, drain(C, t.rangeIter(-Infinity, Infinity), n + 4), ref.k, what + ' all keys');
+        const keys = [], values = [];
+        t.forEach((k, v) => { if (keys.length <= n) { keys.push(k); values.push(v); } });
+        eq(C, keys, ref.k, what + ' forEach keys');
+        eq(C, values, ref.k.map((k) => ref.m.get(k)), what + ' forEach values');
+        const visit = (row, h) => {
+            if (h === 0) return;
+            for (let i = 0; i < t._nKeys[row]; i++) seps.add(show(t._nSep[row * 16 + i]));
+            for (let i = 0; i <= t._nKeys[row]; i++) visit(t._nChild[row * 16 + i], h - 1);
+        };
+        visit(t._root, t._height);
+    };
+    const spoil = (t) => {
+        try { poison(t); } catch (e) { fail(C, 'a tree of extreme keys: ' + e.message); }
+    };
+    // one tree: fill, thin out to a third or less (leaves share and fuse), fill again; poisoned on the way
+    const play = (t, order, stride, what) => {
+        const ref = new Ref();
+        for (const k of order) put(t, ref, k);
+        spoil(t);
+        ask(t, ref, stride, what + ' filled');
+        // the named keys first, while the tree still has its full height
+        const gone = ref.k.filter((k) => POINTS.includes(k)).concat(ref.k.filter((k, i) =>
+            !POINTS.includes(k) && (i % 3 !== 0 || (i >> 4) % 3 === 1)));
+        for (const k of gone) drop(t, ref, k);
+        spoil(t);
+        ask(t, ref, stride, what + ' thinned');
+        for (const k of gone) put(t, ref, k);
+        ask(t, ref, stride, what + ' filled again');
+        out.trees++;
+    };
+    const rnd = mulberry32(0xE57);
+    const mix = (a) => {
+        for (let i = a.length - 1; i > 0; i--) {
+            const j = rnd() % (i + 1), x = a[i];
+            a[i] = a[j];
+            a[j] = x;
+        }
+        return a;
+    };
+    for (const [height, n, stride] of [[0, 15, 1], [1, 80, 1], [2, 400, 3], [3, 3000, 41]]) {
+        for (const first of [-0, 0]) {
+            const t = new B(n), what = 'height ' + height + (Object.is(first, 0) ? ' 0 first' : ' -0 first');
+            play(t, mix(extremeKeys(n, first)), stride, what);
+            eq(C, t._height, height, what + ': _height');
+            out.heights.push(t._height);
+            // the same tree after a clear, poisoned, with the other zero, in rising or falling order
+            t.clear();
+            spoil(t);
+            for (const x of [-MAX, -0, 0, MIN, MAX]) {
+                eq(C, [t.has(x), t.get(x), t.rank(x), t.successor(x), t.predecessor(x), t.delete(x)],
+                    [false, undefined, 0, undefined, undefined, false], what + ' cleared, asked for ' + show(x));
+            }
+            const keys = extremeKeys(n, -first);
+            play(t, Object.is(first, 0) ? keys : keys.reverse(), stride, what + ' cleared');
+            // the zero stored first stays, the other one only changes its value
+            const zero = t.select(t.rank(0)), size = t.size;
+            t.set(-zero, 4);
+            eq(C, [t.select(t.rank(0)), t.get(zero), t.size], [zero, 4, size], what + ' set(' + show(-zero) + ')');
+        }
+    }
+    // rising and falling fills that start at each place of a leaf: every key in turn opens one and is a separator
+    for (let s = 0; s < 16; s++) {
+        const t = new B(80);
+        play(t, extremeKeys(80, -0).slice(s), 1, 'rising from ' + s);
+        t.clear();
+        spoil(t);
+        play(t, extremeKeys(80, 0).slice(0, 80 - s).reverse(), 1, 'falling from ' + s);
+    }
+    for (const x of [above(-MAX), -1, -MIN, -0, 0, MIN, 1, 1 + EPS, below(MAX), MAX]) {
+        if (!seps.has(show(x))) fail(C, show(x) + ' was never a separator');
+    }
+    if (seps.has(show(-MAX))) fail(C, '-MAX_VALUE is a separator, but no key lies below it');
+    out.separators = seps.size;
+    return out;
+}
+
+/** A-R1, A-R2, A-R3, A-R6, A-T5, and the same reads on extreme keys. */
 export function READS(mod) {
     const B = mod.BPlusTree;
     readsFixtures(B);
     const pairs = readsPairs(B);
     readsForEach(B);
     const tall = readsTall(B);
-    return { pairs, tall, ...readsDifferential(B) };
+    const extreme = readsExtreme(B);
+    return { pairs, tall, extreme, ...readsDifferential(B) };
 }
 
 // --- ITER -----------------------------------------------------------------------------------------------

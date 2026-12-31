@@ -56,6 +56,13 @@ const LISTS = {
         ['pre-root', cut('this._root = left;')],
         ['pre-child', cut('this._nChild[(this._pNode[depth - 1] << 4) + this._pIdx[depth - 1]] = left;')],
         ['pre-count', ['rightCount = 16;', 'rightCount = 15;']],
+        // slots behind the live part. The last key of a leaf leaves its number there, and only a second delete of the
+        // same key asks for it. A sum over all 16 counts is right on a row never used (zeros); above the lowest node
+        // level the streams split into such rows only, so it shows when they are poisoned
+        ['delete-stale-slot', ['if (i === len || lKey[base + i] !== key) return false;',
+            'if (i === 16 || lKey[base + i] !== key) return false;']],
+        ['split-sum-high', ['for (let j = 0; j < 9; j++) sumR',
+            'for (let j = 0; j < (d + 1 < depth ? 16 : 9); j++) sumR']],
         // the two writes that no shape shows
         ['overwrite-dropped', ['lVal[base + i] = value;\n            ' + VERSION_UP, VERSION_UP]],
         ['version-slow-delete', ['lLen[leaf] = newLen;\n        this._size--;\n        ' + VERSION_UP,
@@ -79,6 +86,12 @@ const LISTS = {
                 '                rightCount = 9;\n                sep = lKey[rBase];\n            } else {',
             'lLen[leaf] = 9;\n                lLen[right] = 8;\n                leftCount = 9;\n' +
                 '                rightCount = 8;\n                sep = lKey[rBase];\n            } else {']],
+        ['split-idx7-high', ['upSep = sep;', 'upSep = d + 1 < depth ? nSep[pBase + 7] : sep;']],
+        // the fuller neighbour and the tie, wrong above the lowest node level only: the tree stays valid
+        ['node-tie-high', ['>= nKeys[nChild[gBase + gIdx + 1]] ?',
+            '>= nKeys[nChild[gBase + gIdx + 1]] + (d + 1 < depth ? 1 : 0) ?']],
+        ['node-less-full-high', ['else lIdx = nKeys[nChild[gBase + gIdx - 1]] >= nKeys[nChild[gBase + gIdx + 1]] ?',
+            'else lIdx = nKeys[nChild[gBase + gIdx - 1]] >= nKeys[nChild[gBase + gIdx + 1]] !== (d + 1 < depth) ?']],
         ['node-tie', ['nKeys[nChild[gBase + gIdx - 1]] >= nKeys[', 'nKeys[nChild[gBase + gIdx - 1]] > nKeys[']],
     ],
     WORST: [ ['node-fuse-at-16', ['if (totC >= 16) {', 'if (totC > 16) {']], ],
@@ -102,6 +115,12 @@ const LISTS = {
         ['foreach-cached-values', ['for (let i = 0; i < lLen[leaf]; i++) fn(lKey[base + i], lVal[base + i], this);',
             'const vals = lVal.slice(base, base + 16);\n' +
             '            for (let i = 0; i < lLen[leaf]; i++) fn(lKey[base + i], vals[i], this);']],
+        // a separator half way between two keys: right for all keys but neighbours in the last bit and sums past
+        // MAX_VALUE, so of the nine checks only READS shows it, on its extreme keys
+        ['share-sep-middle', ['nSep[pBase + leftIdx] = lKey[bR];',
+            'nSep[pBase + leftIdx] = (lKey[bL + targetL - 1] + lKey[bR]) / 2;']],
+        ['split-sep-middle', ['sep = lKey[rBase];\n            }\n        }',
+            'sep = (lKey[lBase + 7] + lKey[rBase]) / 2;\n            }\n        }']],
         ['select-three-levels', ['for (let d = this._height; d > 0; d--) {\n            let p = node << 4;',
             'for (let d = Math.min(3, this._height); d > 0; d--) {\n            let p = node << 4;']],
     ],
