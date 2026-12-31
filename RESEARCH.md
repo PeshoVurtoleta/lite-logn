@@ -1593,3 +1593,113 @@ llms.txt or CHANGELOG.
   rising fills were timed once, against research builds and the shipped `SplayTree` only; its first runs had no second
   reviewer, the edge rules, the pools and the garbage did (2026-12-30).
 - **Surface as ruled:** the methods of `Scapegoat`, order fixed at 16, counts always.
+
+## 25. Contest-library reading intake (2026-12-31) -- NOT RULED: five candidates, order approved
+
+Source: https://github.com/the-tourist/algo at 27958d4 (C++ contest library of Gennady Korotkevich). Read: `data/`
+(Fenwick, splay, treap, link-cut, queue, sparse tables), `segtree/` (layout, simple, lazy), `graph/hld_forest.cpp`.
+It has NO LICENCE FILE: ideas only, restated; copy no code. It ships no tests, so nothing here rests on its word.
+
+Read next to it for the same questions: ei1333/library (Unlicense), ecnerwala/cp-book (CC0), NyaanNyaan/library (CC0),
+maspypy/library (no licence), hitonanode/cplib-cpp (MIT), attractivechaos/klib (MIT). Only the files named below.
+
+**Not ruled and not reviewed.** PROBE marks JavaScript test subclasses on the frozen build 136654e / 7ab2d305, Node
+26.8.2, 2026-12-31 (`probe/`). Answers and bytes are counts. TIMES ARE PRELIMINARY: one run, load 3.5 to 4.7 against a
+baseline of 1.34, so they say which idea is worth a real A/B and nothing more. MODEL marks a Python model,
+one run, fixed seed. It counts rotations; a count is not a time. Script and output:
+`.handoff/research/2026-12-31-tourist/`
+(local, not in git; `from-loglogn/` is the other session's copy). Method names are those of `LogN.js` 7ab2d305.
+
+**Order of work, approved by the maintainer 2026-12-31 ("Your order approved"), all after 1.7.0:** first 25.1
+(`connected`), then 25.2 for `min` / `max` (research burst first), then 25.1b together with `lca` (the same).
+Only the order is approved. Still open: the re-root ruling S3 and its semver question, and each new public name.
+25.3 and 25.4 have no place in the order.
+
+### 25.1 `LinkCutTree.connected` without the two root walks (first candidate)
+Ours: `_rootSlot(u) === _rootSlot(v)`, each an access, a walk to the shallowest vertex and a splay of it. His: access
+`u`, access `v`; `u` had no parent after the first access, so it has one now if and only if the trees are the same.
+MODEL, 6,000 random queries per row, `connected` only, cuts and links between queries for n <= 2,000; 0 wrong answers
+in both forms over 36,000 queries:
+
+| Forest | n | Rotations per query, ours | Walk steps, ours | Rotations per query, two accesses |
+|---|---|---|---|---|
+| random | 200 | 14.7 | 3.4 | 11.2 |
+| random | 2,000 | 21.2 | 3.8 | 17.1 |
+| random | 20,000 | 21.9 | 2.7 | 20.9 |
+| chain | 200 | 14.6 | 3.3 | 10.2 |
+| chain | 2,000 | 16.1 | 3.4 | 11.1 |
+| chain | 20,000 | 19.0 | 3.2 | 14.1 |
+
+- No public change, still amortized O(log n), still a mutating read. The splay shape afterwards differs.
+- PROBE: 0 wrong, about 0 B per call. Time per call against ours, random and chain trees, n = 1,024 and 65,536: 0.84 to
+  0.92 for `connected` alone, 0.85 to 0.95 with one cut and link per 10 calls.
+- Before a ruling: a strict interleaved A/B, and the drift of `link`, which uses the same root check.
+
+### 25.1b `pathAggregate(u, v)` without re-rooting, and an `lca` (needs a maintainer ruling)
+Lead of the lite-loglogn session (2026-12-31); its model was run again here. Access `u`, access `v`; if `u` still has no
+parent, there is no path. Splay `u` and call its parent `w`. If there is none, `u` is itself the common ancestor and the
+fold is `val[u]` with `agg[r[u]]`. Otherwise `w` is the common ancestor: splay it and fold `agg[u]`, `val[w]` and
+`agg[r[w]]`. This needs a commutative fold; `min`, `max`, `sum` and `gcd` all are.
+- Today: two root walks, an evert and an access, and the tree stays rooted at `u`.
+- MODEL (sum only): 216,158 checks against brute force, 0 wrong, the root never moved. Per call on random, chain and
+  binary trees of 1,024 and 16,384 vertices: 25% to 41% fewer nodes visited, 14% to 37% fewer rotations. `connected`
+  in the same model: 12% to 31% fewer nodes visited.
+- S3 is SETTLED: the re-root is documented, not restored, because restoring costs an access (CHANGELOG 1.4.1). The new
+  mechanism: nothing is everted, so nothing has to be restored. Reopening it is the maintainer's decision.
+- It is a BEHAVIOUR CHANGE. Code that relies on `findRoot(v) === u` or on `cut` after a path fold would break, so it is
+  a semver question. A fractional `sum` is also added in another order, so its last digits can differ.
+- None of the others avoids the re-root: ei1333, maspy and Nyaan evert for every two-ended path fold (maspy's comment
+  says so). So this form has no outside precedent, and its tests must carry it alone.
+- `lca(u, v)` alone is cheaper still: the last vertex at which the second access attaches IS the common ancestor
+  (ei1333, maspy and Nyaan all use it). Two accesses, no extra splay.
+  MODEL: 38,635 checks, 0 wrong (`lca_and_words.py`).
+- A public `lca`: GUIDE names "LCA under edits" as a use of the class, but there is no such
+  method: either the method (new public surface, a research burst first) or the GUIDE line has to change.
+- PROBE: `connected`, `lca`, the fold and the unmoved root checked together, 59,773 checks for each of the four folds,
+  0 wrong; the same answer as the shipped `pathAggregate` in 200,000 calls (min and max, fractional values, n = 5,000).
+  The first run reported 9,340 wrong for min and max: a bug of the test (`reduce(Math.min)` gives NaN);
+  corrected in `probe2.mjs`.
+- PROBE, max kind, time per call against ours: 0.67 to 0.84 alone, 0.72 to 0.89 with edits. The shipped call allocated
+  16 B in that loop and the new one 0 B; that depends on what V8 inlines, so it is no property of the method.
+
+### 25.2 Threshold search in `SegmentTree` (needs a consumer)
+First index j >= i where the running fold of [i, j] crosses a limit: running sum >= x, a value >= x (max) or <= x
+(min), such as "first slot with enough space". `Fenwick.search` does it for sums from index 0 only; `SegmentTree` has
+no search. Idea from the lite-o1 session (2026-12-31) and from `MaxRight` in the contest library.
+- It works on the SHIPPED layout (leaf i at n + i) with no extra memory: take the O(log n) nodes that cover [i, n) in
+  left-to-right order, stop at the first one that crosses, then walk down inside it. The nodes a range query uses always
+  cover one contiguous block, for every n. The contest library numbers its leaves differently; that is not needed.
+- MODEL, three separate models. lite-o1: sums only, 60,000 random cases, 0 wrong, at most about 1.9 x log2(n) reads.
+  lite-loglogn: max on a range [lo, hi], 228,000 checks, 0 wrong, at most 1.52 x (log2(n) + 1) reads.
+  Here (`threshold_search.py`): sum, max, min and gcd, every n from 1 to 70 and every start, 12,425 cases per fold,
+  0 wrong; at most 1.92 x log2(n) reads for n up to 100,003.
+- THE TRAP: a sum search is correct only while no value is negative. With negative values allowed 2,572 of 12,425
+  answers were wrong, because the running sum can cross inside a node and fall back. `SegmentTree` accepts negative
+  values, so the sum form needs a rule: refuse, or document. min and max have no such limit.
+- Fractional sums: a node total is added in another order than a left-to-right loop, so the answer can differ by a
+  rounding step right at the limit. Integers are exact within 2^53.
+- PROBE, max kind on a range [lo, hi]: 234,000 checks, 0 wrong, 0.01 B per call. 27 to 96 ns per call for n = 1,024 to
+  1,000,000. Bisection over the public `query`, the only O(log^2 n) way today: 150 to 1,783 ns. A plain loop over the
+  values wins only when the answer is a few cells away and the tree is not huge (13 against 27 ns at n = 1,024).
+- It does the job of section 15 (32-way min pyramid, on hold) in O(log2 n) without a new structure.
+- New public surface: a research burst first.
+
+### 25.3 Paths in a tree that never changes shape: heavy-light decomposition (needs a consumer)
+Common ancestor, k-th ancestor and splitting a path into O(log n) contiguous ranges, from a few integer columns of
+length n. A path fold is then one `SegmentTree` query per range, O(log^2 n), and a subtree is one range. `LinkCutTree`
+covers trees that change; nothing here covers fixed ones (scene graph, folder tree). A new class: not modelled, needs
+a consumer and a research burst. His build recurses; ours must not (LEDGER, fixed capacity, no recursion).
+
+### 25.4 Order statistics on live ids: a Fenwick tree over 32-bit words (recipe or class, needs a consumer)
+Idea: maspy's `FenwickTree_01` (64-bit words there). One bit per id; the Fenwick tree counts the live bits per WORD, not
+per id. `rank` = prefix of the full words + one popcount; `select` = descent to the word, then the k-th bit inside it.
+- The GUIDE recipe C8 (lite-o1 `BitSet` + `Fenwick` over the ids) answers the same questions with one 8-byte cell per
+  id. For 2^20 ids that Fenwick takes 8,192 KB; here words and counts take 128 KB each. Five levels fewer per walk.
+- MODEL: 84,898 rank / select answers against a sorted list, n from 1 to 70,000, 0 wrong (`lca_and_words.py`).
+- `BitSet` does not expose its words, so the recipe cannot be changed this way with today's public API: either a small
+  class here, or a word reader in lite-o1. lite-o1 `RankSelect` is static. Not timed.
+
+### 25.5 Looked at, nothing to take
+Fenwick with descent, 2D Fenwick, treap, splay tree: here already. Sparse table and the sliding-window fold: lite-o1.
+Disjoint sparse table: O(1) for folds that are not idempotent, but `min`, `max` and `gcd` are, and a fixed sum needs
+only prefix sums. Range updates in his segment trees use lazy propagation: declined by LEDGER law 5.
