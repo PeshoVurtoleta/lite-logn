@@ -294,11 +294,14 @@ function about(md) {
 const words = (lines) => lines.filter((l) => BANNED.test(l));
 const unqualified = (paras, readme) => paras.filter((p) => SPEED.test(p) && !(readme && qualified(p)));
 const unreleased = (ch) => ch.split(/^## \[Unreleased\]$/m)[1].split(/^## \[/m)[0];
+const release170 = (ch) => ch.split(/^## \[1\.7\.0\] - .*$/m)[1].split(/^## \[/m)[0];
 
 test('A-D8 no banned word or unqualified speed word about BPlusTree', () => {
     const bad = [];
     const docs = [['README.md', read('README.md')], ['GUIDE.md', read('GUIDE.md')], ['llms.txt', read('llms.txt')],
-        ['CHANGELOG.md [Unreleased]', unreleased(read('CHANGELOG.md'))]];
+        ['CHANGELOG.md [Unreleased]', unreleased(read('CHANGELOG.md'))],
+        ['CHANGELOG.md [1.7.0]', release170(read('CHANGELOG.md'))]];
+    assert.ok(docs[4][1].includes('BPlusTree'), 'the [1.7.0] section names BPlusTree');
     for (const [n, t] of docs) {
         const a = about(t);
         for (const l of words(a.lines)) bad.push(n + ' banned: ' + l.slice(0, 120));

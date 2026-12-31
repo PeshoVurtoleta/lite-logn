@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
 ### Added
 
 - `BPlusTree`, the 21st member: a fixed-capacity, zero-dependency B+ tree, an ordered map of number keys to
@@ -42,7 +44,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New repo-only tools `test/tools/TreeAB.mjs` and `test/tools/TreeABExtra.mjs` compare it with the four
   shipped trees. `test/tools/BPlusTreeHunt.mjs` is a longer seeded search, run by hand and not part of
   `npm test`.
-- `npm test` now runs 2120 tests, 1810 in 1.6.7.
+- `npm test` now runs 2120 tests, 1810 in 1.6.7. The perf harness runs 69 tests (63), the kinds run 904
+  cells (832), the noinline run 765 (705), and the new `test:perf:full` 25 tests.
 
 ### Docs
 
@@ -51,6 +54,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   depth: accesses in key order build the chain again, and one access does not make it shallow.
 - README, GUIDE and `llms.txt`: which of several entries with an equal key comes out of a heap first is not
   promised and may change between versions, for all five heaps and `QuadHeap`.
+- README bundle sizes measured again for 1.7.0 (2026-12-31, one run, esbuild 0.28.2): 28,707 B gzip for every
+  export, 25,451 B in 1.6.7.
 
 ## [1.6.7] - 2026-12-30
 
@@ -1888,7 +1893,8 @@ four heaps, and the full README doc sweep (F13).
   [`decisions/0003-pack.md`](./decisions/0003-pack.md) (D-07: `files[]` ships the
   six files only; `test/`, `benchmark/`, `decisions/`, `demo/` are repo-only).
 
-[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.7...HEAD
+[Unreleased]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.7...v1.7.0
 [1.6.7]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.6...v1.6.7
 [1.6.6]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.5...v1.6.6
 [1.6.5]: https://github.com/PeshoVurtoleta/lite-logn/compare/v1.6.4...v1.6.5
