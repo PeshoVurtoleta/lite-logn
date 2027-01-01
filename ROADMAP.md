@@ -1854,3 +1854,27 @@ run at each of the O(log n) canonical nodes, and the result is only added up, ne
   answer is not a hint for the next one.
 - **Open decision (maintainer).** lite-bisect as a peerDependency, or a copied kernel pinned by sha. Not
   asked yet; no planner pass before it is ruled.
+
+## 12. Order of work after 1.7.0 (maintainer, 2026-12-31: "your order")
+
+It is an order, not a start: each step begins on the maintainer's word. Version numbers are suggestions. It
+includes the order of RESEARCH section 25, whose three steps keep their places among themselves.
+
+1. 1.7.0: DONE, released 2027-01-01 (c88510b).
+2. `LinkCutTree.connected` with two accesses (RESEARCH 25.1): a strict A/B first, then the change. With it, comments
+   in `LogN.js` and `LogN.d.ts`: `SortedArray` is called the fastest to walk, which was never measured against
+   `BPlusTree`, and the cost of a `SplayTree` walk is not stated. Suggested 1.7.1.
+3. A cached last leaf in `BPlusTree` (added 2027-01-01, maintainer: "Yes"): `set` of a key above the largest one goes
+   straight to the last leaf. No API change. A strict A/B first. A prototype took about 0.3 of the time on a rising
+   fill and 0.5 on ordered expiry; preliminary, one run, host not quiet.
+4. Measurements: `BPlusTree` against npm `sorted-btree`, and one full bench run with `BPlusTree` in it. That run
+   also gives the first true ordered-scan figure of `SortedArray`.
+5. `rangeInto`, `getOr`, `countRange` and `BPlusTree.build` (bulk reads, a default for `get`, the number of keys in a
+   range, a tree from sorted arrays): a research burst. `countRange` and `build` were added 2027-01-01.
+6. Threshold search in `SegmentTree` for `min` / `max` (RESEARCH 25.2): a research burst first.
+7. Path fold of `LinkCutTree` without re-rooting, together with `lca` (RESEARCH 25.1b): a research burst first. The
+   re-root ruling S3 and the semver question are open.
+
+In any gap: a GUIDE recipe for a `BPlusTree` in a worker; two maintainer questions are open in its brief.
+
+Not ordered: a faster `SplayTree.rangeIter`; `WaveletTree` rank / select (RESEARCH 23); RESEARCH 22, 25.3 and 25.4.

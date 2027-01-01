@@ -1614,6 +1614,7 @@ one run, fixed seed. It counts rotations; a count is not a time. Script and outp
 
 **Order of work, approved by the maintainer 2026-12-31 ("Your order approved"), all after 1.7.0:** first 25.1
 (`connected`), then 25.2 for `min` / `max` (research burst first), then 25.1b together with `lca` (the same).
+The full order, with the measurements and `rangeInto` / `getOr` between 25.1 and 25.2, is ROADMAP section 12.
 Only the order is approved. Still open: the re-root ruling S3 and its semver question, and each new public name.
 25.3 and 25.4 have no place in the order.
 
